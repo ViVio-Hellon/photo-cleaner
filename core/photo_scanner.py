@@ -67,18 +67,31 @@ class PhotoScanner:
             if st.st_size == 0:
                 result.issues.append(FileIssue(str(path), "読み込み", "ファイルが空（0 バイト）です", WARNING))
             result.files.append(PhotoFile(path, st.st_size, st.st_mtime, root, len(result.files)))
-            if progress and len(result.files) % 200 == 0:
-                progress("scan", len(result.files), 0, f"写真を探しています… {len(result.files):,}枚")
+            if progress and len(result.files) % 100 == 0:
+                report()
 
-        for source in sources:
+        total = len(sources)
+        current = {"index": 0, "name": ""}
+
+        def report() -> None:
+            if progress:
+                progress("scan", current["index"], total,
+                         f"{current['name']}（{current['index'] + 1:,}／{total:,}件目）"
+                         f" 見つかった写真 {len(result.files):,}枚")
+
+        for index, source in enumerate(sources):
             check_cancel(cancel)
             source = Path(source)
+            current["index"], current["name"] = index, source.name or str(source)
+            report()
             if source.is_dir():
                 self._walk(source, source, recursive, add, result, cancel)
             elif source.exists():
                 add(source, source.parent)
             else:
                 result.issues.append(FileIssue(str(source), "読み込み", "ファイル・フォルダが見つかりません"))
+        if progress:
+            progress("scan", total, total, f"見つかった写真 {len(result.files):,}枚")
         return result
 
     def _walk(self, folder: Path, root: Path, recursive: bool, add, result: ScanResult,

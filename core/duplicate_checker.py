@@ -86,7 +86,7 @@ def find_exact_duplicates(files: List[PhotoFile],
 
     def report(photo: PhotoFile) -> None:
         if progress:
-            progress("hash", done, total, f"重複をチェックしています… {photo.name}")
+            progress("hash", done, total, f"{photo.name}（{min(done + 1, total):,}／{total:,}枚）")
 
     for same_size in candidates:
         by_head: Dict[str, List[PhotoFile]] = defaultdict(list)

@@ -149,8 +149,8 @@ class PhotoProcessor:
             total = len(result.files)
             for i, photo in enumerate(result.files, start=1):
                 check_cancel(cancel)
-                if progress and (i % 10 == 0 or i == total):
-                    progress("inspect", i, total, f"写真を確認しています… {i:,}／{total:,}枚")
+                if progress:
+                    progress("inspect", i - 1, total, f"{photo.name}（{i:,}／{total:,}枚）")
                 if photo.size == 0:
                     continue
                 try:
@@ -226,7 +226,7 @@ class PhotoProcessor:
                 check_cancel(cancel)
                 done += 1
                 if progress:
-                    progress("move", done, total, f"重複写真を退避しています… {dup.name}")
+                    progress("move", done - 1, total, f"{dup.name}（{done:,}／{total:,}枚）")
                 try:
                     ensure_unchanged(dup.path, dup.size, dup.mtime)
                     if sha256_file(dup.path, cancel) != group.sha256:
@@ -262,7 +262,7 @@ class PhotoProcessor:
         for i, photo in enumerate(targets, start=1):
             check_cancel(cancel)
             if progress:
-                progress("clean", i, total, f"{action}したコピーを保存しています… {photo.name}")
+                progress("clean", i - 1, total, f"{photo.name}（{i:,}／{total:,}枚）")
             try:
                 ensure_unchanged(photo.path, photo.size, photo.mtime)
                 data = photo.path.read_bytes()

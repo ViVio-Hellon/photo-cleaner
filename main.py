@@ -9,6 +9,7 @@ import logging
 import sys
 import traceback
 from pathlib import Path
+from typing import List
 
 # どのフォルダから起動しても core / gui / utils を読み込めるようにする
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,6 +43,11 @@ def _show_fatal(message: str) -> None:
         print(message, file=sys.stderr)
 
 
+def startup_paths(argv: List[str]) -> List[Path]:
+    """start.bat（または EXE）のアイコンにドロップされた写真・フォルダ。"""
+    return [Path(arg.strip().strip('"')) for arg in argv if arg.strip().strip('"')]
+
+
 def main() -> int:
     settings = config.load_settings()
     log_dir = config.writable_dir(settings.log_folder)
@@ -58,7 +64,10 @@ def main() -> int:
     try:
         from gui.main_window import run
 
-        run(settings, log_dir)
+        initial = startup_paths(sys.argv[1:])
+        if initial:
+            logger.info("起動時に指定された写真・フォルダ: %d 件", len(initial))
+        run(settings, log_dir, initial)
     except Exception:
         logger.error("起動中にエラーが発生しました:\n%s", traceback.format_exc())
         _show_fatal(f"Photo Cleaner を起動できませんでした。\n\n詳しくは次のログを確認してください。\n{log_file}")

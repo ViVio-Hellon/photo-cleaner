@@ -20,11 +20,14 @@ from config import APP_NAME, APP_VERSION, Settings
 from core.models import ERROR, SKIPPED, WARNING
 from core.photo_processor import (AnalysisResult, PhotoProcessor, ProcessOptions, ProcessResult,
                                   default_output_dir, free_space, required_space)
+from gui.progress import ANALYSIS_STAGES, ProgressTracker, format_duration, processing_stages
+from gui.win_dnd import FileDropTarget
 from utils.file_utils import describe_error, format_size, open_file, open_in_explorer
 
 logger = logging.getLogger(__name__)
 
 PAD = 10
+SOURCES_TITLE = " 1. 写真・フォルダを指定して下さい "
 JAPANESE_FONTS = ("Yu Gothic UI", "Meiryo UI", "Meiryo", "MS UI Gothic", "Noto Sans CJK JP", "Noto Sans JP")
 
 
@@ -42,7 +45,8 @@ def configure_fonts(root: tk.Tk) -> None:
 
 
 class MainWindow:
-    def __init__(self, root: tk.Tk, settings: Settings, log_dir: Path):
+    def __init__(self, root: tk.Tk, settings: Settings, log_dir: Path,
+                 initial_sources: Optional[List[Path]] = None):
         self.root = root
         self.settings = settings
         self.log_dir = log_dir
@@ -56,9 +60,12 @@ class MainWindow:
         self.default_output: Optional[Path] = None
 
         self.worker: Optional[threading.Thread] = None
+        self.worker_kind = ""
         self.cancel_event = threading.Event()
         self.events: "queue.Queue[tuple]" = queue.Queue()
         self.closing = False
+        self.restart_analysis = False  # 読み込み中に写真が追加されたら、読み込み直す
+        self.tracker: Optional[ProgressTracker] = None
 
         self.var_subfolders = tk.BooleanVar(value=settings.include_subfolders)
         self.var_organize = tk.BooleanVar(value=settings.organize_duplicates)
@@ -66,12 +73,21 @@ class MainWindow:
         self.var_exif = tk.BooleanVar(value=settings.remove_exif)
         self.var_output = tk.StringVar()
         self.var_status = tk.StringVar(value="写真またはフォルダを指定してください。")
+        self.var_percent = tk.StringVar(value="")
+        self.var_time = tk.StringVar(value="")
         self.summary_vars = {key: tk.StringVar(value="－") for key in ("loaded", "dups", "gps", "errors")}
 
         self._build()
         self._on_options_changed()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._poll_events)
+
+        # エクスプローラーからのドラッグ＆ドロップ（画面が表示されてから有効にする）
+        self.drop_target = FileDropTarget(root, lambda paths: self.events.put(("drop", paths)))
+        self.root.after(300, self._enable_drop)
+        if initial_sources:
+            # start.bat のアイコンに写真・フォルダを落として起動した場合
+            self.root.after(400, lambda: self._add_sources(list(initial_sources)))
 
     # ================================================================ 画面の組み立て
     def _build(self) -> None:
@@ -87,6 +103,7 @@ class MainWindow:
         style.configure("Sub.TLabel", foreground="#555555")
         style.configure("Count.TLabel", font=(base.cget("family"), 16, "bold"))
         style.configure("Value.TLabel", font=(base.cget("family"), 11, "bold"))
+        style.configure("Percent.TLabel", font=(base.cget("family"), 10, "bold"))
         style.configure("Start.TButton", font=(base.cget("family"), 12, "bold"), padding=(24, 8))
 
         outer = ttk.Frame(root, padding=PAD)
@@ -100,8 +117,9 @@ class MainWindow:
                   style="Sub.TLabel").pack(anchor="w")
 
         # --- 1. 写真の指定
-        box = ttk.LabelFrame(outer, text=" 1. 写真・フォルダを指定して下さい ", padding=PAD)
+        box = ttk.LabelFrame(outer, text=SOURCES_TITLE, padding=PAD)
         box.grid(row=1, column=0, sticky="nsew", pady=(PAD, 0))
+        self.box_sources = box
         box.columnconfigure(0, weight=1)
         buttons = ttk.Frame(box)
         buttons.grid(row=0, column=0, sticky="ew")
@@ -114,11 +132,13 @@ class MainWindow:
         self.btn_folder.pack(side="left", padx=(6, 0))
         self.btn_clear.pack(side="left", padx=(6, 0))
         self.chk_sub.pack(side="left", padx=(16, 0))
+        self.drop_hint = ttk.Label(box, text="エクスプローラーから写真やフォルダを、この画面へドラッグ＆ドロップすることもできます"
+                                             "（複数まとめて可）。", style="Sub.TLabel")
         list_frame = ttk.Frame(box)
-        list_frame.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        list_frame.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(0, weight=1)
-        box.rowconfigure(1, weight=1)
+        box.rowconfigure(2, weight=1)
         self.source_list = tk.Listbox(list_frame, height=4, activestyle="none", borderwidth=1, relief="solid",
                                       highlightthickness=0)
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.source_list.yview)
@@ -180,18 +200,22 @@ class MainWindow:
         bottom.grid(row=4, column=0, sticky="ew", pady=(PAD, 0))
         bottom.columnconfigure(0, weight=1)
         self.progress = ttk.Progressbar(bottom, mode="determinate", maximum=100)
-        self.progress.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.progress.grid(row=0, column=0, columnspan=2, sticky="ew")
+        ttk.Label(bottom, textvariable=self.var_percent, style="Percent.TLabel", width=5, anchor="e").grid(
+            row=0, column=2, sticky="e", padx=(8, 0))
         status = ttk.Label(bottom, textvariable=self.var_status, wraplength=600, justify="left")
         status.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
         status.bind("<Configure>", lambda e: status.configure(wraplength=max(200, e.width - 4)))
+        ttk.Label(bottom, textvariable=self.var_time, style="Sub.TLabel").grid(
+            row=2, column=0, columnspan=3, sticky="w")
         actions = ttk.Frame(bottom)
-        actions.grid(row=2, column=0, columnspan=3, pady=(PAD, 0))
+        actions.grid(row=3, column=0, columnspan=3, pady=(PAD, 0))
         self.btn_start = ttk.Button(actions, text="処理開始", style="Start.TButton", command=self._start_processing)
         self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel)
         self.btn_start.pack(side="left")
         self.btn_cancel.pack(side="left", padx=(8, 0))
         ttk.Button(bottom, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).grid(
-            row=2, column=2, sticky="e", pady=(PAD, 0))
+            row=3, column=2, sticky="e", pady=(PAD, 0))
 
         outer.rowconfigure(1, weight=1)
         self._update_buttons()
@@ -246,6 +270,8 @@ class MainWindow:
         for source in self.sources:
             kind = "フォルダ" if source.is_dir() else "ファイル"
             self.source_list.insert("end", f"[{kind}] {source}")
+        count = len(self.sources)
+        self.box_sources.configure(text=f"{SOURCES_TITLE.rstrip()}（{count:,}件） " if count else SOURCES_TITLE)
 
     def _refresh_summary(self) -> None:
         a = self.analysis
@@ -291,6 +317,24 @@ class MainWindow:
         self._refresh_sources()
         self._start_analysis()
 
+    def _enable_drop(self) -> None:
+        if self.drop_target.enable():
+            self.drop_hint.grid(row=1, column=0, sticky="w", pady=(6, 0))
+
+    def _on_drop(self, raw_paths: List[str]) -> None:
+        """エクスプローラーからドロップされた（複数可）。"""
+        paths = [Path(p) for p in raw_paths if p]
+        if not paths:
+            return
+        if self.busy and self.worker_kind == "process":
+            self.root.bell()
+            messagebox.showinfo(APP_NAME, "処理中のため、ドロップされた写真は受け付けませんでした。\n"
+                                "処理が終わってから、もう一度ドロップしてください。", parent=self.root)
+            return
+        folders = sum(1 for p in paths if p.is_dir())
+        logger.info("ドロップを受け付け: %d 件（フォルダ %d）", len(paths), folders)
+        self._add_sources(paths)
+
     def _clear_sources(self) -> None:
         self.sources = []
         self.analysis = None
@@ -301,6 +345,8 @@ class MainWindow:
         self._refresh_sources()
         self._refresh_summary()
         self.progress.configure(value=0)
+        self.var_percent.set("")
+        self.var_time.set("")
         self.var_status.set("写真またはフォルダを指定してください。")
         self._update_buttons()
 
@@ -321,7 +367,14 @@ class MainWindow:
 
     # ================================================================ 解析
     def _start_analysis(self) -> None:
-        if not self.sources or self.busy:
+        if not self.sources:
+            return
+        if self.busy:
+            if self.worker_kind == "analyze":
+                # 読み込み中に写真が追加された。今の読み込みを止め、全部まとめて読み込み直す
+                self.restart_analysis = True
+                self.cancel_event.set()
+                self.var_status.set("追加された写真も含めて、読み込み直しています…")
             return
         self.analysis = None
         self.result = None
@@ -329,14 +382,19 @@ class MainWindow:
         self._refresh_summary()
         sources = list(self.sources)
         recursive = self.var_subfolders.get()
-        self._run_worker("analyze", lambda cancel, progress: self.processor.analyze(
+        self._run_worker("analyze", ANALYSIS_STAGES, lambda cancel, progress: self.processor.analyze(
             sources, recursive, cancel, progress))
-        self.var_status.set("写真を読み込んでいます…")
+        count = len(sources)
+        self.var_status.set(f"{count:,}件を読み込んでいます…" if count > 1 else "写真を読み込んでいます…")
 
     def _on_analysis_done(self, analysis: AnalysisResult) -> None:
+        if self.restart_analysis:
+            self.restart_analysis = False
+            self._start_analysis()
+            return
         self.analysis = analysis
         self._refresh_summary()
-        self.progress.configure(mode="determinate", maximum=100, value=100 if not analysis.cancelled else 0)
+        self._finish_progress(analysis.cancelled)
         if analysis.cancelled:
             self.var_status.set("読み込みを中止しました。")
         elif analysis.loaded == 0:
@@ -362,7 +420,10 @@ class MainWindow:
             return
         analysis = self.analysis
         report_dir = self.log_dir
-        self._run_worker("process", lambda cancel, progress: self.processor.process(
+        stages = processing_stages(
+            analysis.duplicate_count if options.organize_duplicates else 0,
+            len(analysis.kept_files(options.organize_duplicates)) if options.clean_metadata else 0)
+        self._run_worker("process", stages, lambda cancel, progress: self.processor.process(
             analysis, options, cancel, progress, report_dir=report_dir))
         self.var_status.set("処理しています…")
 
@@ -394,7 +455,7 @@ class MainWindow:
     def _on_process_done(self, result: ProcessResult) -> None:
         self.result = result
         self.analysis_stale = True
-        self.progress.configure(mode="determinate", maximum=100, value=100)
+        self._finish_progress(result.cancelled)
         if result.cancelled:
             self.var_status.set("処理を中止しました（それまでに処理した分は完了しています）。")
         else:
@@ -405,13 +466,15 @@ class MainWindow:
         ResultDialog(self.root, result, self.settings, self._show_issues, self._open_folder)
 
     # ================================================================ 別スレッド実行
-    def _run_worker(self, kind: str, func: Callable) -> None:
+    def _run_worker(self, kind: str, stages, func: Callable) -> None:
         self.cancel_event = threading.Event()
         cancel = self.cancel_event
         events = self.events
+        self.worker_kind = kind
+        self.tracker = ProgressTracker(stages)
 
         def progress(stage: str, current: int, total: int, message: str) -> None:
-            events.put(("progress", current, total, message))
+            events.put(("progress", stage, current, total, message))
 
         def target() -> None:
             try:
@@ -422,8 +485,28 @@ class MainWindow:
 
         self.worker = threading.Thread(target=target, name=f"photo-cleaner-{kind}", daemon=True)
         self.worker.start()
-        self.progress.configure(mode="determinate", maximum=100, value=0)
+        self.progress.configure(mode="determinate", maximum=1000, value=0)
+        self.var_percent.set("0%")
+        self.var_time.set("")
         self._update_buttons()
+
+    def _show_progress(self, stage: str, current: int, total: int, message: str) -> None:
+        """全体の中の進み具合を 1 本のバーと % で表示する（手順が変わっても戻らない）。"""
+        if self.tracker is None:
+            return
+        fraction = self.tracker.update(stage, current, total)
+        self.progress.configure(mode="determinate", maximum=1000, value=round(fraction * 1000))
+        self.var_percent.set(f"{int(fraction * 100)}%")
+        label = self.tracker.step_label(stage)
+        if not self.cancel_event.is_set():
+            self.var_status.set(f"{label}：{message}" if label else message)
+
+    def _finish_progress(self, cancelled: bool) -> None:
+        elapsed = self.tracker.elapsed() if self.tracker else 0.0
+        self.progress.configure(mode="determinate", maximum=1000, value=0 if cancelled else 1000)
+        self.var_percent.set("" if cancelled else "100%")
+        self.var_time.set(f"かかった時間 {format_duration(elapsed)}" if self.tracker else "")
+        self.tracker = None
 
     def _poll_events(self) -> None:
         last_progress = None
@@ -432,6 +515,9 @@ class MainWindow:
                 event = self.events.get_nowait()
                 if event[0] == "progress":
                     last_progress = event
+                elif event[0] == "drop":
+                    if not self.closing:
+                        self._on_drop(event[1])
                 elif event[0] == "done":
                     self.worker = None
                     if self.closing:
@@ -443,8 +529,10 @@ class MainWindow:
                     self._update_buttons()
                 elif event[0] == "failed":
                     self.worker = None
+                    self.restart_analysis = False
                     if self.closing:
                         continue
+                    self._finish_progress(True)
                     self.var_status.set("エラーが発生しました。")
                     self._update_buttons()
                     messagebox.showerror(APP_NAME, f"処理中にエラーが発生しました。\n\n{describe_error(event[2])}\n\n"
@@ -453,14 +541,11 @@ class MainWindow:
         except queue.Empty:
             pass
         if last_progress is not None and self.busy:
-            _, current, total, message = last_progress
-            if total > 0:
-                self.progress.configure(mode="determinate", maximum=total, value=current)
-            else:
-                self.progress.configure(mode="indeterminate")
-                self.progress.step(5)
-            self.var_status.set(message)
+            self._show_progress(*last_progress[1:])
+        if self.busy and self.tracker is not None:
+            self.var_time.set(self.tracker.time_text())
         if self.closing and not self.busy:
+            self.drop_target.disable()
             self.root.destroy()
             return
         self.root.after(100, self._poll_events)
@@ -477,6 +562,7 @@ class MainWindow:
             self.cancel_event.set()
             self.closing = True
             return
+        self.drop_target.disable()
         self.root.destroy()
 
     # ================================================================ 一覧画面
@@ -625,8 +711,8 @@ class ResultDialog(tk.Toplevel):
             messagebox.showerror(APP_NAME, f"レポートを開けませんでした。\n{describe_error(exc)}", parent=self)
 
 
-def run(settings: Settings, log_dir: Path) -> None:
+def run(settings: Settings, log_dir: Path, initial_sources: Optional[List[Path]] = None) -> None:
     root = tk.Tk()
     configure_fonts(root)
-    MainWindow(root, settings, log_dir)
+    MainWindow(root, settings, log_dir, initial_sources)
     root.mainloop()

@@ -3,6 +3,7 @@ rem ============================================================
 rem  Photo Cleaner launcher
 rem  Double-click this file to start Photo Cleaner.
 rem  (No command input is needed.)
+rem  Photos or folders dropped onto this file are loaded at startup.
 rem ============================================================
 setlocal
 cd /d "%~dp0"
@@ -10,7 +11,7 @@ cd /d "%~dp0"
 rem 1) Python Launcher (installed with Python from python.org)
 py -3 -c "import tkinter" >nul 2>nul
 if not errorlevel 1 (
-    start "" pyw -3 "%~dp0main.py"
+    start "" pyw -3 "%~dp0main.py" %*
     exit /b 0
 )
 
@@ -19,9 +20,9 @@ python -c "import tkinter" >nul 2>nul
 if not errorlevel 1 (
     where pythonw >nul 2>nul
     if not errorlevel 1 (
-        start "" pythonw "%~dp0main.py"
+        start "" pythonw "%~dp0main.py" %*
     ) else (
-        python "%~dp0main.py"
+        python "%~dp0main.py" %*
         if errorlevel 1 pause
     )
     exit /b 0
