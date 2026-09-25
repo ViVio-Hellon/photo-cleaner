@@ -1,0 +1,13 @@
+{
+  "supported_extensions": [".jpg", ".jpeg", ".heic", ".heif", ".png"],
+  "duplicate_folder_name": "重複",
+  "output_folder_prefix": "PhotoCleaner_出力",
+  "default_options": {
+    "organize_duplicates": true,
+    "remove_gps": true,
+    "remove_exif": false,
+    "include_subfolders": false
+  },
+  "hash_chunk_size_kb": 1024,
+  "log_folder": "logs"
+}

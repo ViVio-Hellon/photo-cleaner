@@ -1,0 +1,8 @@
+# Photo Cleaner は Python 標準ライブラリだけで動作します。
+# 追加でインストールが必要なライブラリはありません（pip install は不要です）。
+#
+# 使用している標準ライブラリ:
+#   tkinter, hashlib, struct, zlib, re, csv, json, logging, threading, pathlib, shutil
+#
+# ※ tests/test_integration.py だけは、開発用 PC に Pillow・pillow-heif・exiftool が
+#   入っている場合に追加の検証を行います（無ければ自動的にスキップします）。
