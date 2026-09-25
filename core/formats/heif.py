@@ -234,6 +234,8 @@ def parse(src: ByteSource) -> Layout:
         raise CorruptImageError("HEIF の先頭（ftyp）がありません")
     meta = next((b for b in boxes if b[0] == b"meta"), None)
     if meta is None:
+        if any(b[0] == b"moov" for b in boxes):
+            raise UnsupportedFormatError("HEIF の連続画像（動画に近い形式）には対応していません")
         raise CorruptImageError("HEIF の meta ボックスがありません")
     _, m_start, m_end = meta
     if m_end - m_start > MAX_META_SIZE:
@@ -277,10 +279,13 @@ def parse(src: ByteSource) -> Layout:
             continue
         loc = locations.get(item_id)
         if loc is None:
-            layout.warnings.append(f"メタデータ（アイテム {item_id}）の位置が見つかりません")
+            message = f"メタデータ（アイテム {item_id}）の位置が見つかりません"
+            layout.warnings.append(message)
+            layout.unchecked.append(message)
             continue
         extents = _absolute_extents(loc, idat, src.size)
         check_extents(extents, src.size)
+        _check_placement(item_id, extents, boxes, idat, items, locations, src.size)
         region = Region(kind, extents, label=("EXIF" if kind == "exif" else "XMP"))
         if region.total_length > MAX_ITEM_SIZE:
             raise UnsupportedFormatError("HEIF のメタデータが大きすぎます")
@@ -288,6 +293,31 @@ def parse(src: ByteSource) -> Layout:
             region.skip = _exif_skip(region.read_from(src))
         layout.regions.append(region)
     return layout
+
+
+def _check_placement(item_id, extents, boxes, idat, items, locations, file_size) -> None:
+    """メタデータの位置が、画像データやファイルの構造と重なっていないことを確かめる。
+
+    壊れたファイルで位置情報がおかしいと、メタデータのつもりで画像データを
+    書き換えてしまう。重なっていれば、そのファイルは処理しない。
+    """
+    containers = [(start, end) for box_type, start, end in boxes if box_type == b"mdat"]
+    if idat is not None:
+        containers.append((idat[0], idat[0] + idat[1]))
+    for off, length in extents:
+        if not any(c_start <= off and off + length <= c_end for c_start, c_end in containers):
+            raise CorruptImageError("メタデータの位置が、データ格納領域の外（ファイルの構造部分）を指しています")
+    for other_id, loc in locations.items():
+        if other_id == item_id:
+            continue
+        try:
+            others = _absolute_extents(loc, idat, file_size)
+        except (CorruptImageError, UnsupportedFormatError):
+            continue
+        for off, length in extents:
+            for o_off, o_len in others:
+                if off < o_off + o_len and o_off < off + length:
+                    raise CorruptImageError(f"メタデータの位置が、別のデータ（アイテム {other_id}）と重なっています")
 
 
 def _absolute_extents(loc: _Location, idat: Optional[Tuple[int, int]], file_size: int) -> List[Tuple[int, int]]:

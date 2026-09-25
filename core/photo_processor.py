@@ -242,6 +242,8 @@ class PhotoProcessor:
                     dest_dir.mkdir(exist_ok=True)
                     dest = unique_path(dest_dir / dup.name)
                     safe_move(dup.path, dest)
+                    if not dest.exists() or dest.stat().st_size != dup.size:
+                        raise FileChangedError(f"移動後のファイルを確認できません: {dest}")
                     result.duplicates_moved += 1
                     result.records.append(ActionRecord("重複の退避", "成功", str(dup.path), str(dest),
                                                        group.sha256, f"代表: {rep.path}"))
@@ -266,6 +268,9 @@ class PhotoProcessor:
             try:
                 ensure_unchanged(photo.path, photo.size, photo.mtime)
                 data = photo.path.read_bytes()
+                if len(data) != photo.size:
+                    raise FileChangedError("読み込み中にファイルが変更されました。もう一度読み込んでください")
+                ensure_unchanged(photo.path, photo.size, photo.mtime)  # 読んでいる間に書き換えられていないか
                 cleaned = clean_bytes(data, options.remove_gps, options.remove_exif)
                 if cleaned.before.has_gps:
                     result.gps_found += 1

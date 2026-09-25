@@ -92,6 +92,8 @@ class Layout:
     height: Optional[int] = None
     regions: List[Region] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
+    # 中身を確認できなかったメタデータ（あれば「GPS を消した」と言い切れないので処理しない）
+    unchecked: List[str] = field(default_factory=list)
 
 
 def check_extents(extents: List[Extent], size: int) -> None:

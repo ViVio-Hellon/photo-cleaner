@@ -229,10 +229,14 @@ def rebuild(data: bytes, remove_gps: bool, remove_exif: bool) -> bytes:
         elif chunk.type == b"tIME" and remove_exif:
             continue
         out += raw
+    end = chunks[-1].offset + chunks[-1].total
+    out += data[end:]  # IEND の後ろに付いたデータも、そのまま残す
     return bytes(out)
 
 
 def image_chunks(data: bytes) -> List[bytes]:
     """メタデータ以外のチャンク（画像の見た目に関わる部分）を元のバイト列のまま返す。"""
     src = BytesSource(data)
-    return [data[c.offset:c.offset + c.total] for c in parse_chunks(src) if c.type not in META_TYPES]
+    chunks = parse_chunks(src)
+    tail = data[chunks[-1].offset + chunks[-1].total:]
+    return [data[c.offset:c.offset + c.total] for c in chunks if c.type not in META_TYPES] + [tail]

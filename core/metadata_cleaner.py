@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import struct
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple, Union
@@ -39,6 +41,7 @@ class MetadataInfo:
     has_exif: bool = False  # 向き以外の EXIF / XMP / テキスト情報があるか
     orientation: Optional[int] = None
     other_tag_count: int = 0
+    exif_fingerprints: List[tuple] = field(default_factory=list)  # GPS 以外の EXIF の中身（検証用）
     warnings: List[str] = field(default_factory=list)
 
     @property
@@ -81,6 +84,7 @@ def _require_format(head: bytes) -> str:
 
 def _apply_exif(info: MetadataInfo, tiff: bytes, label: str, first_exif: bool) -> None:
     summary = exif_mod.summarize(tiff)
+    info.exif_fingerprints.append(exif_mod.fingerprint(tiff))
     info.warnings.extend(summary.warnings)
     if summary.gps_pointer:
         info.gps_pointer = True
@@ -135,7 +139,17 @@ def _region_items(layout: Layout, src: ByteSource):
         yield region.kind, region.read_from(src)[region.skip:], region.label
 
 
+_PARSE_ERRORS = (struct.error, IndexError, ValueError, OverflowError, zlib.error, UnicodeError)
+
+
 def inspect_source(src: ByteSource) -> MetadataInfo:
+    try:
+        return _inspect_source(src)
+    except _PARSE_ERRORS as exc:  # 想定外の壊れ方も「壊れた画像」として扱う
+        raise CorruptImageError(f"構造を読み取れません（{exc.__class__.__name__}）")
+
+
+def _inspect_source(src: ByteSource) -> MetadataInfo:
     fmt = _require_format(src.read(0, min(64, src.size)))
     info = MetadataInfo(fmt)
     if fmt == "png":
@@ -170,6 +184,9 @@ def inspect_file(path: Union[str, Path]) -> MetadataInfo:
 def _clean_in_place(fmt: str, data: bytes, remove_gps: bool, remove_exif: bool) -> Tuple[bytes, list]:
     src = BytesSource(data)
     layout = _parse_layout(fmt, src)
+    if layout.unchecked:
+        raise MetadataWriteError("確認できないメタデータがあるため、安全に処理できません（"
+                                 + layout.unchecked[0] + "）")
     buf = bytearray(data)
     extents = []
     for region in layout.regions:
@@ -225,12 +242,15 @@ def clean_bytes(data: bytes, remove_gps: bool = True, remove_exif: bool = False)
     if not remove_gps and not remove_exif:
         return CleanResult(data, False, False, False, before, before)
 
-    if before.format == "png":
-        new_data = png.rebuild(data, remove_gps, remove_exif)
-        _verify_png(data, new_data)
-    else:
-        new_data, extents = _clean_in_place(before.format, data, remove_gps, remove_exif)
-        _verify_outside_unchanged(data, new_data, extents)
+    try:
+        if before.format == "png":
+            new_data = png.rebuild(data, remove_gps, remove_exif)
+            _verify_png(data, new_data)
+        else:
+            new_data, extents = _clean_in_place(before.format, data, remove_gps, remove_exif)
+            _verify_outside_unchanged(data, new_data, extents)
+    except _PARSE_ERRORS as exc:
+        raise CorruptImageError(f"構造を読み取れません（{exc.__class__.__name__}）")
 
     try:
         after = inspect_bytes(new_data)
@@ -243,7 +263,8 @@ def clean_bytes(data: bytes, remove_gps: bool = True, remove_exif: bool = False)
         raise VerificationError("EXIF 情報を削除できませんでした（検証で情報が残っていることを確認）")
     if (before.orientation or 1) != (after.orientation or 1):
         raise VerificationError("写真の向きの情報が変わってしまいました（中止）")
-    if not remove_exif and after.other_tag_count != before.other_tag_count:
+    if not remove_exif and (after.other_tag_count != before.other_tag_count
+                            or after.exif_fingerprints != before.exif_fingerprints):
         raise VerificationError("GPS 以外の EXIF 情報が変化しました（中止）")
 
     changed = new_data != data

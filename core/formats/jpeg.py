@@ -28,24 +28,75 @@ def is_jpeg(head: bytes) -> bool:
 
 
 def parse(src: ByteSource) -> Layout:
-    layout, mpf = _parse_one(src, 0, src.size, label="")
+    layout, mpf, stop = _parse_one(src, 0, src.size, label="")
     if mpf is not None:
         try:
             embedded = _mpf_images(src, *mpf)
+            primary_end = _find_eoi(src, stop, src.size) if embedded else 0
         except CorruptImageError as exc:
-            layout.warnings.append(f"埋め込み画像の一覧（MPF）を読み取れませんでした: {exc}")
+            message = f"埋め込み画像の一覧（MPF）を読み取れませんでした: {exc}"
+            layout.warnings.append(message)
+            layout.unchecked.append(message)
             embedded = []
         for number, (offset, size) in enumerate(embedded, start=2):
             try:
-                sub, _ = _parse_one(src, offset, offset + size, label=f"埋め込み画像{number}の")
+                if offset < primary_end:
+                    # 1 枚目の画像データの中を指している（壊れた MPF）。書き換えると画像を壊すので扱わない
+                    raise CorruptImageError("位置が 1 枚目の画像と重なっています")
+                sub, _, _ = _parse_one(src, offset, offset + size, label=f"埋め込み画像{number}の")
             except CorruptImageError as exc:
-                layout.warnings.append(f"埋め込み画像{number}を解析できませんでした: {exc}")
+                message = f"埋め込み画像{number}を解析できませんでした: {exc}"
+                layout.warnings.append(message)
+                layout.unchecked.append(message)
                 continue
             layout.regions.extend(sub.regions)
     return layout
 
 
-def _parse_one(src: ByteSource, start: int, end: int, label: str) -> Tuple[Layout, Optional[Tuple[int, int]]]:
+def _find_eoi(src: ByteSource, pos: int, end: int) -> int:
+    """1 枚目の画像の終わり（EOI の直後）の位置。pos は最初の SOS マーカーの位置。
+
+    画像データの中の 0xFF は 0x00 か RST マーカーが続く決まりなので、
+    それ以外のマーカーをたどって EOI を探す（プログレッシブ JPEG の複数スキャンにも対応）。
+    """
+    while pos + 2 <= end:
+        if src.read(pos, 1) != b"\xff":
+            raise CorruptImageError("画像データの終わりを見つけられません")
+        marker = src.read(pos + 1, 1)[0]
+        if marker == 0xFF:
+            pos += 1
+            continue
+        if marker == 0xD9:
+            return pos + 2
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            pos += 2
+        else:
+            pos += 2 + struct.unpack(">H", src.read(pos + 2, 2))[0]
+        pos = _next_marker(src, pos, end)
+    raise CorruptImageError("画像データの終わり（EOI）が見つかりません")
+
+
+def _next_marker(src: ByteSource, pos: int, end: int, block: int = 1 << 20) -> int:
+    """画像データを読み進め、次のマーカー（0xFF の後が 0x00・RST 以外）の位置を返す。"""
+    while pos < end:
+        chunk = src.read(pos, min(block, end - pos))
+        i = chunk.find(b"\xff")
+        while i != -1:
+            if i + 1 >= len(chunk):
+                break  # 次の塊で確かめる
+            nxt = chunk[i + 1]
+            if nxt != 0x00 and not (0xD0 <= nxt <= 0xD7):
+                return pos + i
+            i = chunk.find(b"\xff", i + 2)
+        if i != -1 and i + 1 >= len(chunk):
+            pos += i
+        else:
+            pos += len(chunk)
+    raise CorruptImageError("画像データの終わり（EOI）が見つかりません")
+
+
+def _parse_one(src: ByteSource, start: int, end: int,
+               label: str) -> Tuple[Layout, Optional[Tuple[int, int]], int]:
     if src.read(start, 2) != b"\xff\xd8":
         raise CorruptImageError("JPEG の先頭が不正です")
     layout = Layout("jpeg")
@@ -90,7 +141,7 @@ def _parse_one(src: ByteSource, start: int, end: int, label: str) -> Tuple[Layou
             sof = src.read(p_start, 5)
             layout.height, layout.width = struct.unpack(">HH", sof[1:5])
         pos = p_end
-    return layout, mpf
+    return layout, mpf, pos
 
 
 def _mpf_images(src: ByteSource, mp_start: int, mp_len: int) -> List[Tuple[int, int]]:
@@ -114,8 +165,11 @@ def _mpf_images(src: ByteSource, mp_start: int, mp_len: int) -> List[Tuple[int, 
                 if offset == 0:
                     continue  # 1 枚目（この JPEG 自身）
                 absolute = mp_start + offset
-                if size > 0 and absolute + size <= src.size:
-                    images.append((absolute, size))
+                if size == 0:
+                    continue
+                if absolute + size > src.size:
+                    raise CorruptImageError(f"埋め込み画像{k + 1}がファイルの外を指しています（途中で切れている可能性）")
+                images.append((absolute, size))
         return images
     except struct.error:
         raise CorruptImageError("MPF の構造が壊れています")

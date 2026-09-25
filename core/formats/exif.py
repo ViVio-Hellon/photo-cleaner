@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from core.errors import CorruptImageError, MetadataWriteError
 
@@ -177,20 +177,94 @@ def summarize(buf) -> ExifSummary:
     return summary
 
 
-def _wipe_ifd(t: _Tiff, ifd_off: int) -> None:
-    """IFD 本体と、IFD 外に置かれた値データをゼロで塗りつぶす。"""
+TAG_THUMB_OFFSET = 0x0201
+TAG_THUMB_LENGTH = 0x0202
+TAG_STRIP_OFFSETS = 0x0111
+TAG_STRIP_COUNTS = 0x0117
+
+Range = Tuple[int, int]  # (開始, 終了) ※終了は含まない
+
+
+def _entry_data_range(t: _Tiff, entry: Entry) -> Optional[Range]:
+    """IFD の外に置かれた値の範囲（4 バイト以下で IFD 内に収まる値なら None）。"""
+    size = t.value_size(entry)
+    if size is None or size <= 4:
+        return None
+    start = t.u32(entry.value_field)
+    return (start, start + size)
+
+
+def _values(t: _Tiff, entry: Entry) -> List[int]:
+    """SHORT / LONG の値の並び（サムネイルの位置を調べるため）。"""
+    size = {3: 2, 4: 4}.get(entry.type)
+    if size is None or entry.count == 0 or entry.count > 4096:
+        return []
+    fmt = t.e + ("H" if size == 2 else "I") * entry.count
+    pos = entry.value_field if size * entry.count <= 4 else t.u32(entry.value_field)
+    t._check(pos, size * entry.count)
+    return list(struct.unpack_from(fmt, t.buf, pos))
+
+
+def _protected_ranges(t: _Tiff) -> List[Range]:
+    """GPS 以外の EXIF が使っている範囲（IFD 本体・値・サムネイル）。
+
+    GPS の値がこれらと重なっている（同じ場所を共有している）壊れ方のファイルでは、
+    重なる部分を塗りつぶさない。そうしないと GPS 以外の情報まで壊してしまう。
+    """
+    ranges: List[Range] = [(0, 8)]
+    pending = list(t.ifd_chain())
+    visited = set()
+    while pending:
+        ifd = pending.pop()
+        if ifd in visited:
+            continue
+        visited.add(ifd)
+        try:
+            entries = t.entries(ifd)
+        except CorruptImageError:
+            continue
+        ranges.append((ifd, t.ifd_end(ifd)))
+        thumb: dict = {}
+        for entry in entries:
+            if entry.tag == TAG_GPS_IFD:
+                continue
+            try:
+                data = _entry_data_range(t, entry)
+                if data is not None:
+                    ranges.append(data)
+                if entry.tag in (TAG_EXIF_IFD, TAG_INTEROP_IFD):
+                    pending.append(t.u32(entry.value_field))
+                elif entry.tag in (TAG_THUMB_OFFSET, TAG_THUMB_LENGTH, TAG_STRIP_OFFSETS, TAG_STRIP_COUNTS):
+                    thumb[entry.tag] = _values(t, entry)
+            except CorruptImageError:
+                continue
+        pairs = [(TAG_THUMB_OFFSET, TAG_THUMB_LENGTH), (TAG_STRIP_OFFSETS, TAG_STRIP_COUNTS)]
+        for off_tag, len_tag in pairs:
+            for start, length in zip(thumb.get(off_tag, []), thumb.get(len_tag, [])):
+                ranges.append((start, start + length))
+    return ranges
+
+
+def _overlaps(start: int, end: int, ranges: List[Range]) -> bool:
+    return any(start < r_end and r_start < end for r_start, r_end in ranges)
+
+
+def _wipe_ifd(t: _Tiff, ifd_off: int, protected: List[Range]) -> None:
+    """GPS IFD 本体と、IFD 外に置かれた GPS の値をゼロで塗りつぶす。
+
+    GPS 以外の情報と場所を共有している部分は塗りつぶさない（ポインタ削除だけで GPS は読めなくなる）。
+    """
     try:
         entries = t.entries(ifd_off)
     except CorruptImageError:
         return  # 位置が壊れている GPS IFD は、ポインタ削除だけ行う
     for entry in entries:
-        size = t.value_size(entry)
-        if size is not None and size > 4:
-            data_off = t.u32(entry.value_field)
-            if data_off >= 8 and data_off + size <= len(t.buf):
-                t.zero(data_off, size)
+        data = _entry_data_range(t, entry)
+        if data is not None and data[0] >= 8 and data[1] <= len(t.buf) and not _overlaps(*data, protected):
+            t.zero(data[0], data[1] - data[0])
     end = t.ifd_end(ifd_off)
-    t.zero(ifd_off, end - ifd_off)
+    if not _overlaps(ifd_off, end, protected):
+        t.zero(ifd_off, end - ifd_off)
 
 
 def _delete_entry(t: _Tiff, ifd_off: int, index: int) -> None:
@@ -209,6 +283,7 @@ def remove_gps(buf: bytearray) -> bool:
     """GPS 情報を削除する（同じ長さのまま）。削除した場合 True。"""
     t = _Tiff(buf)
     changed = False
+    protected = _protected_ranges(t)
     for ifd in t.ifd_chain():
         while True:
             entries = t.entries(ifd)
@@ -217,10 +292,50 @@ def remove_gps(buf: bytearray) -> bool:
                 break
             gps_off = t.u32(entries[hit].value_field)
             if gps_off >= 8:
-                _wipe_ifd(t, gps_off)
+                _wipe_ifd(t, gps_off, protected)
             _delete_entry(t, ifd, hit)
             changed = True
     return changed
+
+
+def fingerprint(buf) -> tuple:
+    """GPS 以外の EXIF の中身を、値のバイト列まで含めて並べたもの（書き換え前後の比較用）。
+
+    GPS 削除のあとでこれが変わっていれば、GPS 以外の情報を傷つけたことになる。
+    """
+    t = _Tiff(buf)
+    items = []
+    pending = [("IFD%d" % i, ifd) for i, ifd in enumerate(t.ifd_chain())]
+    visited = set()
+    while pending:
+        name, ifd = pending.pop(0)
+        if ifd in visited:
+            continue
+        visited.add(ifd)
+        try:
+            entries = t.entries(ifd)
+        except CorruptImageError:
+            items.append((name, "broken"))
+            continue
+        thumb: dict = {}
+        for entry in entries:
+            if entry.tag == TAG_GPS_IFD:
+                continue
+            try:
+                data = _entry_data_range(t, entry)
+                raw = bytes(t.buf[data[0]:data[1]]) if data else bytes(t.buf[entry.value_field:entry.value_field + 4])
+                items.append((name, entry.tag, entry.type, entry.count, raw))
+                if entry.tag == TAG_EXIF_IFD:
+                    pending.append(("Exif", t.u32(entry.value_field)))
+                elif entry.tag == TAG_INTEROP_IFD:
+                    pending.append(("Interop", t.u32(entry.value_field)))
+                elif entry.tag in (TAG_THUMB_OFFSET, TAG_THUMB_LENGTH):
+                    thumb[entry.tag] = _values(t, entry)
+            except CorruptImageError:
+                items.append((name, entry.tag, "broken"))
+        for start, length in zip(thumb.get(TAG_THUMB_OFFSET, []), thumb.get(TAG_THUMB_LENGTH, [])):
+            items.append((name, "thumbnail", bytes(t.buf[start:start + length])))
+    return tuple(items)
 
 
 def build_minimal(byte_order: str, orientation: int = 1) -> bytes:
