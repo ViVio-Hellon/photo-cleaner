@@ -106,3 +106,34 @@ class ProgressTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreviewTest(unittest.TestCase):
+    def test_bgra_to_ppm_opaque(self):
+        from gui import thumbnail as preview
+        buf = bytes([10, 20, 30, 255, 1, 2, 3, 255])  # 青・緑・赤・透明度 × 2 画素
+        self.assertEqual(preview.bgra_to_ppm(buf, 2, 1), b"P6 2 1 255\n" + bytes([30, 20, 10, 3, 2, 1]))
+
+    def test_bgra_to_ppm_without_alpha_is_opaque(self):
+        from gui import thumbnail as preview
+        buf = bytes([10, 20, 30, 0, 1, 2, 3, 0])  # 透明度が全部 0 = 透明度なしの画像
+        self.assertEqual(preview.bgra_to_ppm(buf, 2, 1)[-6:], bytes([30, 20, 10, 3, 2, 1]))
+
+    def test_bgra_to_ppm_transparent_on_white(self):
+        from gui import thumbnail as preview
+        buf = bytes([0, 0, 0, 0, 0, 0, 200, 255])  # 完全に透明な画素と、不透明な赤
+        self.assertEqual(preview.bgra_to_ppm(buf, 2, 1)[-6:], bytes([255, 255, 255, 200, 0, 0]))
+
+    def test_shrink_factor(self):
+        from gui import thumbnail as preview
+        self.assertEqual(preview.shrink_factor(100, 80, 320), 1)
+        self.assertEqual(preview.shrink_factor(4032, 3024, 320), 13)
+
+    @unittest.skipIf(sys.platform.startswith("win"), "Windows 以外での動作の確認")
+    def test_load_preview_outside_windows(self):
+        from gui import thumbnail as preview
+        image, _ = preview.load_preview(Path("a.png"))
+        self.assertEqual(image.kind, "png")
+        image, message = preview.load_preview(Path("a.HEIC"))
+        self.assertIsNone(image)
+        self.assertIn("Windows", message)

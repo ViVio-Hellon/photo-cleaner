@@ -14,12 +14,14 @@ import tkinter as tk
 import traceback
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from config import APP_NAME, APP_VERSION, Settings
 from core.models import ERROR, SKIPPED, WARNING
 from core.photo_processor import (AnalysisResult, PhotoProcessor, ProcessOptions, ProcessResult,
                                   default_output_dir, free_space, required_space)
+from core.metadata_cleaner import MetadataInfo
+from gui.preview import PreviewPane
 from gui.progress import ANALYSIS_STAGES, ProgressTracker, format_duration, processing_stages
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import describe_error, format_size, open_file, open_in_explorer
@@ -585,17 +587,24 @@ class MainWindow:
 
 
 class _ListWindow(tk.Toplevel):
+    """一覧（左）と、選んだ写真のプレビュー（右）を並べた画面。"""
+
     def __init__(self, parent: tk.Misc, title: str, columns, widths, show_tree: bool = False):
         super().__init__(parent)
         self.title(title)
-        self.geometry("860x480")
+        self.geometry("1220x640")
+        self.minsize(900, 600)
         self.transient(parent)
         frame = ttk.Frame(self, padding=PAD)
         frame.pack(fill="both", expand=True)
         self.header = ttk.Label(frame)
         self.header.pack(anchor="w", pady=(0, 6))
-        tree_frame = ttk.Frame(frame)
-        tree_frame.pack(fill="both", expand=True)
+        body = ttk.Frame(frame)
+        body.pack(fill="both", expand=True)
+        self.preview = PreviewPane(body)
+        self.preview.pack(side="right", fill="y")
+        tree_frame = ttk.Frame(body)
+        tree_frame.pack(side="left", fill="both", expand=True)
         self.tree = ttk.Treeview(tree_frame, columns=columns, show="tree headings" if show_tree else "headings")
         for col, width in zip(columns, widths):
             self.tree.heading(col, text=col)
@@ -610,15 +619,42 @@ class _ListWindow(tk.Toplevel):
         tree_frame.columnconfigure(0, weight=1)
         footer = ttk.Frame(frame)
         footer.pack(fill="x", pady=(6, 0))
-        ttk.Label(footer, text="行をダブルクリックすると、そのファイルの場所を開きます。", style="Sub.TLabel").pack(side="left")
+        ttk.Label(footer, text="行を選ぶと右にプレビューを表示します。ダブルクリックでファイルの場所を開きます。",
+                  style="Sub.TLabel").pack(side="left")
         ttk.Button(footer, text="閉じる", command=self.destroy).pack(side="right")
         self.paths = {}
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
+
+    def _on_select(self) -> None:
+        item = self.tree.focus()
+        path, lines = self.describe(item)
+        self.preview.show(path, lines)
+
+    def describe(self, item: str) -> Tuple[Optional[Path], List[str]]:
+        """プレビューする写真と、その下に出す説明（一覧ごとに決める）。"""
+        return self.paths.get(item), []
+
+
+def photo_lines(path: Path, size: int, info: Optional[MetadataInfo]) -> List[str]:
+    lines = [path.name]
+    if info is not None:
+        detail = info.format_name
+        if info.width and info.height:
+            detail += f"　{info.width:,} × {info.height:,}"
+        lines.append(f"形式：{detail}")
+    lines.append(f"サイズ：{format_size(size)}")
+    if info is not None:
+        lines.append("GPS：あり（" + "・".join(info.gps_places) + "）" if info.has_gps else "GPS：なし")
+    lines.append(f"フォルダ：{path.parent}")
+    return lines
 
 
 class DuplicateListWindow(_ListWindow):
     def __init__(self, parent: tk.Misc, analysis: AnalysisResult, open_folder):
         super().__init__(parent, "重複一覧", ("状態", "ファイル名", "サイズ", "フォルダ"), (90, 240, 90, 400),
                          show_tree=True)
+        self.analysis = analysis
+        self.photos = {}
         self.header.configure(text=f"完全に同じ写真のグループ：{len(analysis.groups):,} 組 ／ "
                                    f"退避の対象：{analysis.duplicate_count:,} 枚"
                                    "（「残す」写真はそのままの場所に残ります）")
@@ -627,12 +663,25 @@ class DuplicateListWindow(_ListWindow):
             parent_id = self.tree.insert("", "end", text=f"グループ {number}",
                                          values=("", f"{len(group.all_files)} 枚が同一", format_size(group.size), ""),
                                          open=True)
+            self.photos[parent_id] = (group.representative, "残す（グループの代表）")
             for photo in group.all_files:
                 status = "残す" if photo is group.representative else "退避"
                 item = self.tree.insert(parent_id, "end", text="",
                                         values=(status, photo.name, format_size(photo.size), str(photo.path.parent)))
                 self.paths[item] = photo.path
+                self.photos[item] = (photo, status)
         self.tree.bind("<Double-1>", lambda e: self._open(open_folder))
+        first = self.tree.get_children()
+        if first:  # 最初のグループを選んだ状態で開く
+            self.tree.focus(first[0])
+            self.tree.selection_set(first[0])
+
+    def describe(self, item: str):
+        if item not in self.photos:
+            return None, []
+        photo, status = self.photos[item]
+        info = self.analysis.infos.get(str(photo.path))
+        return photo.path, [f"状態：{status}"] + photo_lines(photo.path, photo.size, info)
 
     def _open(self, open_folder) -> None:
         item = self.tree.focus()
@@ -648,10 +697,20 @@ class IssueListWindow(_ListWindow):
         warnings = sum(1 for i in issues if i.level == WARNING)
         skipped = sum(1 for i in issues if i.level == SKIPPED)
         self.header.configure(text=f"エラー：{errors:,} 件 ／ 警告：{warnings:,} 件 ／ 対象外：{skipped:,} 件")
+        self.issues = {}
         for issue in sorted(issues, key=lambda i: order.get(i.level, 3)):
             item = self.tree.insert("", "end", values=(issue.level, issue.stage, issue.path, issue.message))
             self.paths[item] = Path(issue.path)
+            self.issues[item] = issue
         self.tree.bind("<Double-1>", lambda e: self._open(open_folder))
+
+    def describe(self, item: str):
+        issue = self.issues.get(item)
+        if issue is None:
+            return None, []
+        path = Path(issue.path)
+        lines = [f"{issue.level}（{issue.stage}）：{issue.message}", path.name, f"フォルダ：{path.parent}"]
+        return (path if path.is_file() else None), lines
 
     def _open(self, open_folder) -> None:
         item = self.tree.focus()
