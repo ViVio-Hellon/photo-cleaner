@@ -31,6 +31,7 @@ MAX_WHYS = 5
 W_EXTENSION_MISMATCH = "W301"  # 拡張子と中身の形式が違う
 W_METADATA_PARTIAL = "W302"  # メタデータの一部を読めない
 W_EMPTY_FILE = "W303"  # 0 バイトのファイル
+W_NOT_AN_IMAGE = "W304"  # 拡張子は画像だが、中身が画像ではない
 S_UNSUPPORTED = "S001"  # 対象外の形式
 S_APPLEDOUBLE = "S002"  # macOS の付随ファイル
 

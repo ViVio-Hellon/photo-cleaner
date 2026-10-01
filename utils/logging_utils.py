@@ -29,7 +29,8 @@ from typing import Iterator, Optional
 
 LOG_PREFIX = "photo_cleaner_"
 _MARKER = "running.json"
-_KEEP_PATTERNS = ("photo_cleaner_*.log", "photo_cleaner_*.jsonl", "処理結果_*.csv", "なぜなぜ分析_*.csv")
+_KEEP_PATTERNS = ("photo_cleaner_*.log", "photo_cleaner_*.jsonl", "処理結果_*.csv", "変換結果_*.csv",
+                  "なぜなぜ分析_*.csv")
 
 _local = threading.local()
 _state = {"dir": None, "handlers": [], "crash_file": None}

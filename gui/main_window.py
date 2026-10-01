@@ -125,7 +125,7 @@ class MainWindow:
         ttk.Label(header, text="Photo Cleaner", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(header, text="写真はこのパソコンの中だけで処理します（外部へは送信しません）。",
                   style="Sub.TLabel").grid(row=1, column=0, sticky="w")
-        ttk.Button(header, text="画像の変換・サイズ変更（1 枚）", command=self._open_converter).grid(
+        ttk.Button(header, text="画像の変換・サイズ変更", command=self._open_converter).grid(
             row=0, column=1, rowspan=2, sticky="e")
 
         # --- 1. 写真の指定

@@ -146,12 +146,15 @@ class LoggingTest(unittest.TestCase):
         old = self.dir / "photo_cleaner_20200101.log"
         keep = self.dir / "photo_cleaner_20991231.log"
         mine = self.dir / "メモ.txt"
-        for p in (old, keep, mine):
+        report = self.dir / "変換結果_20200101_000000.csv"
+        for p in (old, keep, mine, report):
             p.write_text("x")
         past = time.time() - 100 * 86400
         os.utime(old, (past, past))
         os.utime(mine, (past, past))
-        self.assertEqual(lu.cleanup_old_logs(self.dir, 90), 1)
+        os.utime(report, (past, past))
+        self.assertEqual(lu.cleanup_old_logs(self.dir, 90), 2)
+        self.assertFalse(report.exists())
         self.assertFalse(old.exists())
         self.assertTrue(keep.exists())
         self.assertTrue(mine.exists())  # このツールが作ったもの以外は消さない
