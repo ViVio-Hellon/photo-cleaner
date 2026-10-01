@@ -121,9 +121,12 @@ class MainWindow:
 
         header = ttk.Frame(outer)
         header.grid(row=0, column=0, sticky="ew")
-        ttk.Label(header, text="Photo Cleaner", style="Title.TLabel").pack(anchor="w")
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="Photo Cleaner", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(header, text="写真はこのパソコンの中だけで処理します（外部へは送信しません）。",
-                  style="Sub.TLabel").pack(anchor="w")
+                  style="Sub.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Button(header, text="画像の変換・サイズ変更（1 枚）", command=self._open_converter).grid(
+            row=0, column=1, rowspan=2, sticky="e")
 
         # --- 1. 写真の指定
         box = ttk.LabelFrame(outer, text=SOURCES_TITLE, padding=PAD)
@@ -602,6 +605,13 @@ class MainWindow:
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"なぜなぜ分析シートを作れませんでした。\n{describe_error(exc)}",
                                  parent=parent)
+
+    # ================================================================ 画像の変換
+    def _open_converter(self) -> None:
+        from gui.convert_window import ConvertWindow
+
+        logger.info("画像の変換画面を開きました")
+        ConvertWindow(self.root)
 
     # ================================================================ 設定・ログ
     def _open_settings(self) -> None:

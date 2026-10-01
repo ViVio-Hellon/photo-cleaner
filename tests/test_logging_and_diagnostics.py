@@ -13,6 +13,7 @@ from unittest import mock
 
 from core import diagnostics as dg
 from core.errors import CorruptImageError, VerificationError
+from core.imaging.errors import CodecUnavailableError, ConversionError, DecodeError, ImageTooLargeError
 from core.models import ERROR
 from utils import logging_utils as lu
 
@@ -31,6 +32,10 @@ class DiagnosisTest(unittest.TestCase):
             (VerificationError("gps left"), "E304"),
             (MemoryError(), "E901"),
             (ZeroDivisionError("bug"), "E999"),
+            (CodecUnavailableError("no codec"), "E401"),
+            (DecodeError("broken"), "E402"),
+            (ConversionError("write"), "E403"),
+            (ImageTooLargeError("big"), "E404"),
         ]
         for exc, code in cases:
             with self.subTest(code=code):

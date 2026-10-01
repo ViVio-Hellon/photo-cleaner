@@ -90,6 +90,7 @@ class Layout:
     format: str
     width: Optional[int] = None
     height: Optional[int] = None
+    rotation: int = 0  # HEIF の irot（反時計回りに 90 度 × この数。画像の向きの補正に使う）
     regions: List[Region] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     # 中身を確認できなかったメタデータ（あれば「GPS を消した」と言い切れないので処理しない）

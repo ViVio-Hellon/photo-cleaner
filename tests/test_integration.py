@@ -80,5 +80,52 @@ class PillowIntegrationTest(unittest.TestCase):
         self.check("HEIF")
 
 
+@unittest.skipUnless(HAS_PIL, "Pillow が無いためスキップ")
+class ConversionIntegrationTest(unittest.TestCase):
+    """自前の書き出し（WebP・PNG・GIF）を、Pillow で開いて画素を比べる。"""
+
+    def photo(self, alpha: bool = False):
+        from PIL import Image
+
+        img = Image.new("RGBA", (157, 103))
+        img.putdata([((x * 5) % 256, (y * 7) % 256, (x * y) % 256, (x + y) % 256 if alpha else 255)
+                     for y in range(103) for x in range(157)])
+        return img
+
+    def raster_of(self, img):
+        from core.imaging import raster as rs
+
+        return rs.from_rgba(img.width, img.height, img.tobytes())
+
+    def test_webp_is_pixel_exact(self):
+        from PIL import Image
+
+        from core.imaging.webp_codec import encode_webp
+
+        for alpha in (False, True):
+            img = self.photo(alpha)
+            out = Image.open(io.BytesIO(encode_webp(self.raster_of(img))))
+            self.assertEqual(out.convert("RGBA").tobytes(), img.tobytes())
+
+    def test_png_is_pixel_exact(self):
+        from PIL import Image
+
+        from core.imaging.png_codec import encode_png
+
+        for alpha in (False, True):
+            img = self.photo(alpha)
+            out = Image.open(io.BytesIO(encode_png(self.raster_of(img))))
+            self.assertEqual(out.convert("RGBA").tobytes(), img.tobytes())
+
+    def test_gif_opens(self):
+        from PIL import Image
+
+        from core.imaging.gif_codec import encode_gif
+
+        out = Image.open(io.BytesIO(encode_gif(self.raster_of(self.photo()))))
+        out.load()
+        self.assertEqual(out.size, (157, 103))
+
+
 if __name__ == "__main__":
     unittest.main()

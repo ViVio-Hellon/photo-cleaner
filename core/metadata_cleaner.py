@@ -40,6 +40,7 @@ class MetadataInfo:
     gps_pointer: bool = False  # 空でも GPS 領域への参照が残っているか（検証用）
     has_exif: bool = False  # 向き以外の EXIF / XMP / テキスト情報があるか
     orientation: Optional[int] = None
+    rotation: int = 0  # HEIF の irot（反時計回りに 90 度 × この数）
     other_tag_count: int = 0
     exif_fingerprints: List[tuple] = field(default_factory=list)  # GPS 以外の EXIF の中身（検証用）
     warnings: List[str] = field(default_factory=list)
@@ -159,6 +160,7 @@ def _inspect_source(src: ByteSource) -> MetadataInfo:
         return info
     layout = _parse_layout(fmt, src)
     info.width, info.height = layout.width, layout.height
+    info.rotation = layout.rotation
     info.warnings.extend(layout.warnings)
     items = list(_region_items(layout, src))
     for kind, _, label in items:

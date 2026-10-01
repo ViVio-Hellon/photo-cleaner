@@ -174,7 +174,8 @@ def _parse_iinf(data: bytes, start: int, end: int) -> Dict[int, _Item]:
         raise CorruptImageError("HEIF の iinf が壊れています")
 
 
-def _parse_dimensions(data: bytes, start: int, end: int, primary: Optional[int]) -> Tuple[Optional[int], Optional[int]]:
+def _parse_dimensions(data: bytes, start: int, end: int,
+                      primary: Optional[int]) -> Tuple[Optional[int], Optional[int], int]:
     properties: List[Tuple[bytes, int, int]] = []
     associations: Dict[int, List[int]] = {}
     for box_type, c_start, c_end in _iter_boxes(data, start, end):
@@ -204,14 +205,17 @@ def _parse_dimensions(data: bytes, start: int, end: int, primary: Optional[int])
                         p += 1
                 associations[item_id] = indexes
     if primary is None:
-        return None, None
+        return None, None, 0
+    size = (None, None)
+    rotation = 0
     for index in associations.get(primary, []):
         if 1 <= index <= len(properties):
             box_type, c_start, c_end = properties[index - 1]
-            if box_type == b"ispe" and c_end - c_start >= 12:
-                width, height = struct.unpack_from(">II", data, c_start + 4)
-                return width, height
-    return None, None
+            if box_type == b"ispe" and c_end - c_start >= 12 and size == (None, None):
+                size = struct.unpack_from(">II", data, c_start + 4)
+            elif box_type == b"irot" and c_end > c_start:
+                rotation = data[c_start] & 0x03  # 反時計回りに 90 度 × この数
+    return size[0], size[1], rotation
 
 
 def _exif_skip(data: bytes) -> Optional[int]:
@@ -265,7 +269,7 @@ def parse(src: ByteSource) -> Layout:
 
     if iprp is not None:
         try:
-            layout.width, layout.height = _parse_dimensions(data, iprp[0], iprp[1], primary)
+            layout.width, layout.height, layout.rotation = _parse_dimensions(data, iprp[0], iprp[1], primary)
         except (IndexError, struct.error, CorruptImageError):
             layout.warnings.append("解像度を読み取れませんでした")
 

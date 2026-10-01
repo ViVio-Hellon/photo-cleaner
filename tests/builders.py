@@ -233,7 +233,7 @@ def _infe(item_id: int, item_type: bytes, name: bytes = b"", content_type: Optio
 
 def make_heic(tiff: Optional[bytes] = None, xmp: Optional[bytes] = None, width: int = 4032, height: int = 3024,
               exif_in_idat: bool = False, split_exif: bool = False, iphone_header: bool = True,
-              seed: int = 1) -> bytes:
+              seed: int = 1, rotation: int = 0) -> bytes:
     """HEIC を作る（主画像はダミーの HEVC データ）。"""
     exif_block = None
     if tiff is not None:
@@ -269,8 +269,10 @@ def make_heic(tiff: Optional[bytes] = None, xmp: Optional[bytes] = None, width: 
         pitm = _full_box(b"pitm", 0, 0, struct.pack(">H", 1))
         iinf = _full_box(b"iinf", 0, 0, struct.pack(">H", len(items)) + b"".join(items))
         ispe = _full_box(b"ispe", 0, 0, struct.pack(">II", width, height))
-        ipco = _box(b"ipco", _box(b"hvcC", bytes(23)) + ispe)
-        ipma = _full_box(b"ipma", 0, 0, struct.pack(">IHB", 1, 1, 2) + bytes([0x81, 0x02]))
+        irot = _box(b"irot", bytes([rotation])) if rotation else b""
+        ipco = _box(b"ipco", _box(b"hvcC", bytes(23)) + ispe + irot)
+        assoc = bytes([0x81, 0x02]) + (bytes([0x83]) if rotation else b"")
+        ipma = _full_box(b"ipma", 0, 0, struct.pack(">IHB", 1, 1, len(assoc)) + assoc)
         iprp = _box(b"iprp", ipco + ipma)
         meta_payload = hdlr + pitm + iloc + iinf + iprp
         if idat_payload:
