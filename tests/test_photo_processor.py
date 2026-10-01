@@ -94,9 +94,19 @@ class ProcessorTest(unittest.TestCase):
         self.assertTrue(r.report_path.exists())
         with open(r.report_path, encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
-        self.assertEqual(rows[0][0], "処理")
-        self.assertTrue(any(row[0] == "重複の退避" and row[1] == "成功" for row in rows))
-        self.assertTrue(any("broken.jpg" in row[2] and row[1] == "失敗" for row in rows))
+        self.assertEqual(rows[0][:3], ["実行ID", "処理", "結果"])
+        self.assertTrue(r.run_id and all(row[0] == r.run_id for row in rows[1:]))
+        self.assertTrue(any(row[1] == "重複の退避" and row[2] == "成功" for row in rows))
+        self.assertTrue(any("broken.jpg" in row[4] and row[2] == "失敗" and row[3] == "E302" for row in rows))
+
+        # エラーがあったので、なぜなぜ分析シートも作られる
+        self.assertTrue(r.why_sheet_path.exists())
+        with open(r.why_sheet_path, encoding="utf-8-sig") as f:
+            sheet = list(csv.reader(f))
+        self.assertEqual(sheet[0][:8], ["No", "発生日時", "実行ID", "段階", "ファイル", "エラーコード", "分類", "現象"])
+        self.assertEqual(len(sheet), 2)
+        self.assertEqual(sheet[1][5], "E302")
+        self.assertTrue(sheet[1][8])  # なぜ1 が埋まっている
 
     def test_no_temporary_files_left(self):
         a = self.analyze()

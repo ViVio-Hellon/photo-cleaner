@@ -1,0 +1,114 @@
+"""設定画面（ログの保存先・詳しさ・保存日数）。
+
+変更は config/settings.json に保存し、ログの出力先はその場で切り替える。
+"""
+
+from __future__ import annotations
+
+import logging
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+
+import config
+from config import APP_NAME, LOG_LEVELS, Settings
+from utils.logging_utils import resolve_log_dir
+
+logger = logging.getLogger(__name__)
+
+
+class SettingsDialog(tk.Toplevel):
+    def __init__(self, parent: tk.Misc, settings: Settings, current_log_dir: Path,
+                 on_saved: Callable[[Settings], None]):
+        super().__init__(parent)
+        self.title("設定")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.settings = settings
+        self.on_saved = on_saved
+
+        self.var_folder = tk.StringVar(value=settings.log_folder)
+        self.var_level = tk.StringVar(value=settings.log_level)
+        self.var_days = tk.StringVar(value=str(settings.log_keep_days))
+        self.var_resolved = tk.StringVar()
+
+        frame = ttk.Frame(self, padding=16)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+
+        ttk.Label(frame, text="ログ", style="Value.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(frame, text="保存先：").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        entry = ttk.Entry(frame, textvariable=self.var_folder, width=56)
+        entry.grid(row=1, column=1, sticky="ew", pady=(8, 0))
+        ttk.Button(frame, text="参照", command=self._browse).grid(row=1, column=2, padx=(6, 0), pady=(8, 0))
+        ttk.Label(frame, textvariable=self.var_resolved, style="Sub.TLabel", wraplength=520).grid(
+            row=2, column=1, columnspan=2, sticky="w")
+        ttk.Label(frame, text="相対パスはアプリのフォルダから。%LOCALAPPDATA% などの環境変数も使えます。",
+                  style="Sub.TLabel").grid(row=3, column=1, columnspan=2, sticky="w")
+        ttk.Label(frame, text=f"いまの保存先：{current_log_dir}", style="Sub.TLabel", wraplength=520).grid(
+            row=4, column=1, columnspan=2, sticky="w")
+
+        ttk.Label(frame, text="詳しさ：").grid(row=5, column=0, sticky="w", pady=(12, 0))
+        level = ttk.Combobox(frame, textvariable=self.var_level, values=LOG_LEVELS, state="readonly", width=8)
+        level.grid(row=5, column=1, sticky="w", pady=(12, 0))
+        ttk.Label(frame, text="「詳細」は1枚ごとの解析結果や重複の判定理由も記録します（ログが大きくなります）。",
+                  style="Sub.TLabel", wraplength=520).grid(row=6, column=1, columnspan=2, sticky="w")
+
+        ttk.Label(frame, text="保存日数：").grid(row=7, column=0, sticky="w", pady=(12, 0))
+        days = ttk.Spinbox(frame, from_=0, to=3650, textvariable=self.var_days, width=8)
+        days.grid(row=7, column=1, sticky="w", pady=(12, 0))
+        ttk.Label(frame, text="これより古いログとレポート（CSV）は、起動時に削除します。0にすると削除しません。",
+                  style="Sub.TLabel", wraplength=520).grid(row=8, column=1, columnspan=2, sticky="w")
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=9, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        ttk.Button(buttons, text="既定に戻す", command=lambda: self.var_folder.set("logs")).pack(side="left")
+        ttk.Button(buttons, text="保存", command=self._save).pack(side="left", padx=(6, 0))
+        ttk.Button(buttons, text="キャンセル", command=self.destroy).pack(side="left", padx=(6, 0))
+
+        self.var_folder.trace_add("write", lambda *a: self._show_resolved())
+        self._show_resolved()
+        self.grab_set()
+        entry.focus_set()
+
+    def _show_resolved(self) -> None:
+        self.var_resolved.set(f"→ {resolve_log_dir(self.var_folder.get(), config.app_dir())}")
+
+    def _browse(self) -> None:
+        current = resolve_log_dir(self.var_folder.get(), config.app_dir())
+        path = filedialog.askdirectory(parent=self, title="ログの保存先を選択",
+                                       initialdir=str(current if current.exists() else config.app_dir()))
+        if path:
+            self.var_folder.set(path)
+
+    def _save(self) -> None:
+        folder_text = self.var_folder.get().strip() or "logs"
+        try:
+            keep_days = int(self.var_days.get())
+            if keep_days < 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning(APP_NAME, "保存日数は 0 以上の整数で入力してください。", parent=self)
+            return
+        folder = resolve_log_dir(folder_text, config.app_dir())
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            probe = folder / ".write_test"
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"このフォルダには書き込めません。\n{folder}\n\n{exc}", parent=self)
+            return
+        updates = {"log_folder": folder_text, "log_level": self.var_level.get(), "log_keep_days": keep_days}
+        try:
+            config.save_settings(updates)
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"設定を保存できませんでした。\n{exc}", parent=self)
+            return
+        self.settings.log_folder = folder_text
+        self.settings.log_level = self.var_level.get()
+        self.settings.log_keep_days = keep_days
+        logger.info("設定を変更しました: %s", updates, extra={"event": {"type": "settings_changed", **updates}})
+        self.on_saved(self.settings)
+        self.destroy()

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import List
 
 
 @dataclass
@@ -38,6 +39,13 @@ class FileIssue:
     """エラー一覧に表示する 1 件。"""
 
     path: str
-    stage: str  # 読み込み / 重複チェック / 重複の退避 / GPS・EXIF 削除
+    stage: str  # 読み込み / 重複チェック / 重複の退避 / GPS・EXIF 削除 / 変換
     message: str
     level: str = ERROR
+    code: str = ""  # E101 など（ログ・CSV と共通。core/diagnostics.py の一覧を参照）
+    whys: List[str] = field(default_factory=list)  # なぜ1〜（原因の連鎖）
+    remedy: str = ""  # 対処の目安
+    exception: str = ""  # 例外の種類と内容（技術情報）
+    run_id: str = ""  # どの実行で起きたか
+    time: str = ""  # 発生日時
+    symptom: str = ""  # 現象（何をしようとして失敗したか）

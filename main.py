@@ -15,7 +15,8 @@ from typing import List
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import config  # noqa: E402
-from utils.logging_utils import setup_logging  # noqa: E402
+from utils.logging_utils import (check_previous_run, install_exception_hooks, log_environment,  # noqa: E402
+                                 mark_clean_exit, resolve_log_dir, setup_logging)
 
 
 def _enable_high_dpi() -> None:
@@ -50,10 +51,14 @@ def startup_paths(argv: List[str]) -> List[Path]:
 
 def main() -> int:
     settings = config.load_settings()
-    log_dir = config.writable_dir(settings.log_folder)
-    log_file = setup_logging(log_dir)
+    log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
+                            settings.log_keep_days)
+    install_exception_hooks()
     logger = logging.getLogger("photo_cleaner")
-    logger.info("%s %s を起動 (Python %s)", config.APP_NAME, config.APP_VERSION, sys.version.split()[0])
+    log_environment(config.APP_NAME, config.APP_VERSION, settings, config.settings_path())
+    for warning in config.LOAD_WARNINGS:
+        logger.warning("%s", warning)
+    previous = check_previous_run(log_dir)
     try:
         import tkinter  # noqa: F401
     except ImportError:
@@ -66,13 +71,14 @@ def main() -> int:
 
         initial = startup_paths(sys.argv[1:])
         if initial:
-            logger.info("起動時に指定された写真・フォルダ: %d 件", len(initial))
-        run(settings, log_dir, initial)
+            logger.info("起動時に指定された写真・フォルダ: %d 件", len(initial),
+                        extra={"event": {"type": "startup_paths", "paths": [str(p) for p in initial]}})
+        run(settings, log_dir, initial, previous)
     except Exception:
-        logger.error("起動中にエラーが発生しました:\n%s", traceback.format_exc())
-        _show_fatal(f"Photo Cleaner を起動できませんでした。\n\n詳しくは次のログを確認してください。\n{log_file}")
+        logger.critical("起動中にエラーが発生しました:\n%s", traceback.format_exc())
+        _show_fatal(f"Photo Cleaner を起動できませんでした。\n\n詳しくは次のフォルダのログを確認してください。\n{log_dir}")
         return 1
-    logger.info("終了")
+    mark_clean_exit()
     return 0
 
 

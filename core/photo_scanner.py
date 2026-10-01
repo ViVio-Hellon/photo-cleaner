@@ -15,8 +15,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional, Set
 
+import logging
+
+from core.diagnostics import S_APPLEDOUBLE, S_UNSUPPORTED, W_EMPTY_FILE, record_failure, record_notice
 from core.models import SKIPPED, WARNING, FileIssue, PhotoFile
-from utils.file_utils import ProgressCallback, check_cancel, describe_error
+from utils.file_utils import ProgressCallback, check_cancel
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -54,18 +59,21 @@ class PhotoScanner:
                 return
             seen.add(key)
             if path.name.startswith("._"):
-                result.issues.append(FileIssue(str(path), "読み込み", "macOS の付随ファイルのため対象外です", SKIPPED))
+                result.issues.append(record_notice(logger, path, "読み込み", "macOS の付随ファイルのため対象外です",
+                                                   SKIPPED, S_APPLEDOUBLE))
                 return
             if not self.is_supported(path):
-                result.issues.append(FileIssue(str(path), "読み込み", "対応していない形式のため対象外です", SKIPPED))
+                result.issues.append(record_notice(logger, path, "読み込み", "対応していない形式のため対象外です",
+                                                   SKIPPED, S_UNSUPPORTED))
                 return
             try:
                 st = path.stat()
             except OSError as exc:
-                result.issues.append(FileIssue(str(path), "読み込み", describe_error(exc)))
+                result.issues.append(record_failure(logger, path, "読み込み", exc))
                 return
             if st.st_size == 0:
-                result.issues.append(FileIssue(str(path), "読み込み", "ファイルが空（0 バイト）です", WARNING))
+                result.issues.append(record_notice(logger, path, "読み込み", "ファイルが空（0 バイト）です",
+                                                   WARNING, W_EMPTY_FILE))
             result.files.append(PhotoFile(path, st.st_size, st.st_mtime, root, len(result.files)))
             if progress and len(result.files) % 100 == 0:
                 report()
@@ -89,7 +97,9 @@ class PhotoScanner:
             elif source.exists():
                 add(source, source.parent)
             else:
-                result.issues.append(FileIssue(str(source), "読み込み", "ファイル・フォルダが見つかりません"))
+                result.issues.append(record_failure(
+                    logger, source, "読み込み",
+                    FileNotFoundError(2, "ファイル・フォルダが見つかりません", str(source))))
         if progress:
             progress("scan", total, total, f"見つかった写真 {len(result.files):,}枚")
         return result
@@ -101,7 +111,7 @@ class PhotoScanner:
             with os.scandir(folder) as it:
                 entries = sorted(it, key=lambda e: natural_key(e.name))
         except OSError as exc:
-            result.issues.append(FileIssue(str(folder), "読み込み", describe_error(exc)))
+            result.issues.append(record_failure(logger, folder, "読み込み", exc, symptom="フォルダを開けません"))
             return
         subfolders = []
         for entry in entries:
@@ -112,6 +122,6 @@ class PhotoScanner:
                 elif entry.is_file():
                     add(Path(entry.path), root)
             except OSError as exc:
-                result.issues.append(FileIssue(entry.path, "読み込み", describe_error(exc)))
+                result.issues.append(record_failure(logger, entry.path, "読み込み", exc))
         for sub in subfolders:
             self._walk(sub, root, recursive, add, result, cancel)

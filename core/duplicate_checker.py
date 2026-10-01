@@ -18,8 +18,13 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from core.metadata_cleaner import MetadataInfo
+import logging
+
+from core.diagnostics import record_failure
 from core.models import FileIssue, PhotoFile
-from utils.file_utils import ProgressCallback, check_cancel, describe_error, partial_hash, sha256_file
+from utils.file_utils import ProgressCallback, check_cancel, partial_hash, sha256_file
+
+logger = logging.getLogger(__name__)
 
 # 「IMG_0001 - コピー.HEIC」「IMG_0001 (1).HEIC」「IMG_0001 copy.HEIC」などのコピーらしい名前
 _COPY_NAME = re.compile(r"(コピー|複製|copy|\(\d+\)|（\d+）)", re.IGNORECASE)
@@ -95,7 +100,7 @@ def find_exact_duplicates(files: List[PhotoFile],
             try:
                 by_head[partial_hash(photo.path)].append(photo)
             except OSError as exc:
-                result.issues.append(FileIssue(str(photo.path), "重複チェック", describe_error(exc)))
+                result.issues.append(record_failure(logger, photo.path, "重複チェック", exc))
         for same_head in by_head.values():
             if len(same_head) < 2:
                 done += len(same_head)
@@ -107,7 +112,7 @@ def find_exact_duplicates(files: List[PhotoFile],
                 try:
                     by_hash[sha256_file(photo.path, cancel, chunk_size)].append(photo)
                 except OSError as exc:
-                    result.issues.append(FileIssue(str(photo.path), "重複チェック", describe_error(exc)))
+                    result.issues.append(record_failure(logger, photo.path, "重複チェック", exc))
                 done += 1
             for digest, same in by_hash.items():
                 if len(same) < 2:
@@ -115,6 +120,12 @@ def find_exact_duplicates(files: List[PhotoFile],
                 ordered = sorted(same, key=lambda p: representative_key(
                     p, infos.get(str(p.path)), duplicate_folder_name))
                 result.groups.append(DuplicateGroup(digest, ordered[0].size, ordered[0], ordered[1:]))
+                logger.debug("重複グループ %s…: 残す=%s / 退避=%s", digest[:12], ordered[0].path,
+                             [str(p.path) for p in ordered[1:]], extra={"event": {
+                                 "type": "duplicate_group", "sha256": digest, "keep": str(ordered[0].path),
+                                 "move": [str(p.path) for p in ordered[1:]],
+                                 "keys": {str(p.path): list(representative_key(
+                                     p, infos.get(str(p.path)), duplicate_folder_name)) for p in ordered}}})
         done = min(done, total)
 
     result.groups.sort(key=lambda g: g.representative.index)

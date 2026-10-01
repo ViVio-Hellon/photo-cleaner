@@ -11,20 +11,23 @@ import logging
 import queue
 import threading
 import tkinter as tk
-import traceback
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Callable, List, Optional, Tuple
 
+import config
 from config import APP_NAME, APP_VERSION, Settings
 from core.models import ERROR, SKIPPED, WARNING
 from core.photo_processor import (AnalysisResult, PhotoProcessor, ProcessOptions, ProcessResult,
                                   default_output_dir, free_space, required_space)
 from core.metadata_cleaner import MetadataInfo
+from core.diagnostics import CATALOG, record_failure, write_why_sheet
 from gui.preview import PreviewPane
+from gui.settings_dialog import SettingsDialog
 from gui.progress import ANALYSIS_STAGES, ProgressTracker, format_duration, processing_stages
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import describe_error, format_size, open_file, open_in_explorer
+from utils.logging_utils import current_log_dir, note_activity, resolve_log_dir, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +51,7 @@ def configure_fonts(root: tk.Tk) -> None:
 
 class MainWindow:
     def __init__(self, root: tk.Tk, settings: Settings, log_dir: Path,
-                 initial_sources: Optional[List[Path]] = None):
+                 initial_sources: Optional[List[Path]] = None, previous_exit: Optional[str] = None):
         self.root = root
         self.settings = settings
         self.log_dir = log_dir
@@ -89,7 +92,11 @@ class MainWindow:
         self.root.after(300, self._enable_drop)
         if initial_sources:
             # start.bat のアイコンに写真・フォルダを落として起動した場合
-            self.root.after(400, lambda: self._add_sources(list(initial_sources)))
+            self.root.after(400, lambda: self._add_sources(list(initial_sources), "起動時の指定"))
+        # 画面の操作中に起きた想定外のエラーも、ログに残してから知らせる
+        self.root.report_callback_exception = self._on_ui_error
+        if previous_exit:
+            self.root.after(600, lambda: self._notify_previous_exit(previous_exit))
 
     # ================================================================ 画面の組み立て
     def _build(self) -> None:
@@ -216,8 +223,11 @@ class MainWindow:
         self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel)
         self.btn_start.pack(side="left")
         self.btn_cancel.pack(side="left", padx=(8, 0))
-        ttk.Button(bottom, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).grid(
-            row=3, column=2, sticky="e", pady=(PAD, 0))
+        tools = ttk.Frame(bottom)
+        tools.grid(row=3, column=2, sticky="e", pady=(PAD, 0))
+        ttk.Button(tools, text="設定", command=self._open_settings).pack(side="left")
+        ttk.Button(tools, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).pack(
+            side="left", padx=(6, 0))
 
         outer.rowconfigure(1, weight=1)
         self._update_buttons()
@@ -299,14 +309,16 @@ class MainWindow:
             parent=self.root, title="写真を選択",
             filetypes=[("写真", patterns), ("すべてのファイル", "*.*")])
         if paths:
-            self._add_sources([Path(p) for p in paths])
+            self._add_sources([Path(p) for p in paths], "ファイル選択")
 
     def _choose_folder(self) -> None:
         path = filedialog.askdirectory(parent=self.root, title="写真のフォルダを選択", mustexist=True)
         if path:
-            self._add_sources([Path(path)])
+            self._add_sources([Path(path)], "フォルダ選択")
 
-    def _add_sources(self, paths: List[Path]) -> None:
+    def _add_sources(self, paths: List[Path], how: str = "") -> None:
+        logger.info("写真を指定（%s）: %d 件", how or "-", len(paths),
+                    extra={"event": {"type": "sources_added", "how": how, "paths": [str(p) for p in paths]}})
         if self.analysis_stale:
             self.sources = []  # 処理済みの状態から新しく選び直す
             self.result = None
@@ -333,9 +345,7 @@ class MainWindow:
             messagebox.showinfo(APP_NAME, "処理中のため、ドロップされた写真は受け付けませんでした。\n"
                                 "処理が終わってから、もう一度ドロップしてください。", parent=self.root)
             return
-        folders = sum(1 for p in paths if p.is_dir())
-        logger.info("ドロップを受け付け: %d 件（フォルダ %d）", len(paths), folders)
-        self._add_sources(paths)
+        self._add_sources(paths, "ドラッグ＆ドロップ")
 
     def _clear_sources(self) -> None:
         self.sources = []
@@ -466,6 +476,7 @@ class MainWindow:
         self.default_output = default_output_dir(self.sources, self.settings.output_folder_prefix)
         self.custom_output = None
         ResultDialog(self.root, result, self.settings, self._show_issues, self._open_folder)
+        note_activity("待機中")
 
     # ================================================================ 別スレッド実行
     def _run_worker(self, kind: str, stages, func: Callable) -> None:
@@ -482,8 +493,11 @@ class MainWindow:
             try:
                 events.put(("done", kind, func(cancel, progress)))
             except Exception as exc:  # 想定外のエラーも画面に知らせる
-                logger.exception("%s の処理中にエラー", kind)
-                events.put(("failed", kind, exc, traceback.format_exc()))
+                issue = record_failure(logger, "", "読み込み" if kind == "analyze" else "処理", exc,
+                                       symptom="処理全体が止まりました")
+                events.put(("failed", kind, exc, issue))
+            finally:
+                note_activity("待機中")
 
         self.worker = threading.Thread(target=target, name=f"photo-cleaner-{kind}", daemon=True)
         self.worker.start()
@@ -537,9 +551,10 @@ class MainWindow:
                     self._finish_progress(True)
                     self.var_status.set("エラーが発生しました。")
                     self._update_buttons()
-                    messagebox.showerror(APP_NAME, f"処理中にエラーが発生しました。\n\n{describe_error(event[2])}\n\n"
-                                         f"詳しくはログフォルダの photo_cleaner.log を確認してください。",
-                                         parent=self.root)
+                    issue = event[3]
+                    messagebox.showerror(APP_NAME, f"処理中にエラーが発生しました。\n\n[{issue.code}] {issue.message}\n"
+                                         f"実行ID：{issue.run_id}\n\n詳しくはログフォルダ（{self.log_dir}）の"
+                                         "photo_cleaner_日付.log を確認してください。", parent=self.root)
         except queue.Empty:
             pass
         if last_progress is not None and self.busy:
@@ -554,6 +569,7 @@ class MainWindow:
 
     def _cancel(self) -> None:
         if self.busy:
+            logger.info("中止ボタンが押されました（%s）", self.worker_kind)
             self.cancel_event.set()
             self.var_status.set("中止しています…（処理中の 1 枚が終わるまでお待ちください）")
 
@@ -575,9 +591,41 @@ class MainWindow:
     def _show_issues(self) -> None:
         issues = self._all_issues()
         if issues:
-            IssueListWindow(self.root, issues, self._open_folder)
+            IssueListWindow(self.root, issues, self._open_folder, self._export_why_sheet)
         else:
             messagebox.showinfo(APP_NAME, "エラーはありません。", parent=self.root)
+
+    def _export_why_sheet(self, issues, parent: tk.Misc) -> None:
+        try:
+            path = write_why_sheet(issues, self.log_dir)
+            open_file(path)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"なぜなぜ分析シートを作れませんでした。\n{describe_error(exc)}",
+                                 parent=parent)
+
+    # ================================================================ 設定・ログ
+    def _open_settings(self) -> None:
+        SettingsDialog(self.root, self.settings, self.log_dir, self._on_settings_saved)
+
+    def _on_settings_saved(self, settings: Settings) -> None:
+        self.log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
+                                     settings.log_keep_days)
+        note_activity("待機中")
+        message = f"設定を保存しました。\n\nログの保存先：{self.log_dir}"
+        if current_log_dir() != resolve_log_dir(settings.log_folder, config.app_dir()):
+            message += "\n（指定のフォルダに書き込めないため、別の場所を使っています）"
+        messagebox.showinfo(APP_NAME, message, parent=self.root)
+
+    def _notify_previous_exit(self, message: str) -> None:
+        if messagebox.askyesno(APP_NAME, f"{message}\n\n原因を調べるため、ログフォルダを開きますか？\n"
+                                         f"（crash.log と photo_cleaner_日付.log に記録があります）",
+                               parent=self.root):
+            self._open_folder(self.log_dir)
+
+    def _on_ui_error(self, exc_type, exc, tb) -> None:
+        issue = record_failure(logger, "", "画面の操作", exc, symptom="画面の操作中にエラーが起きました")
+        messagebox.showerror(APP_NAME, f"エラーが発生しました。\n\n[{issue.code}] {issue.message}\n\n"
+                                       f"ログフォルダ（{self.log_dir}）に詳しい記録があります。", parent=self.root)
 
     def _open_folder(self, path: Path, select: bool = False) -> None:
         try:
@@ -619,6 +667,7 @@ class _ListWindow(tk.Toplevel):
         tree_frame.columnconfigure(0, weight=1)
         footer = ttk.Frame(frame)
         footer.pack(fill="x", pady=(6, 0))
+        self.footer = footer
         ttk.Label(footer, text="行を選ぶと右にプレビューを表示します。ダブルクリックでファイルの場所を開きます。",
                   style="Sub.TLabel").pack(side="left")
         ttk.Button(footer, text="閉じる", command=self.destroy).pack(side="right")
@@ -690,8 +739,12 @@ class DuplicateListWindow(_ListWindow):
 
 
 class IssueListWindow(_ListWindow):
-    def __init__(self, parent: tk.Misc, issues, open_folder):
-        super().__init__(parent, "エラー・対象外の一覧", ("種類", "段階", "ファイル", "内容"), (70, 110, 330, 360))
+    def __init__(self, parent: tk.Misc, issues, open_folder, export_why_sheet=None):
+        super().__init__(parent, "エラー・対象外の一覧", ("種類", "コード", "段階", "ファイル", "内容"),
+                         (60, 60, 100, 300, 340))
+        if export_why_sheet is not None and any(i.level == ERROR for i in issues):
+            ttk.Button(self.footer, text="なぜなぜ分析シートに出力（CSV）",
+                       command=lambda: export_why_sheet(issues, self)).pack(side="right", padx=(0, 6))
         order = {ERROR: 0, WARNING: 1, SKIPPED: 2}
         errors = sum(1 for i in issues if i.level == ERROR)
         warnings = sum(1 for i in issues if i.level == WARNING)
@@ -699,7 +752,8 @@ class IssueListWindow(_ListWindow):
         self.header.configure(text=f"エラー：{errors:,} 件 ／ 警告：{warnings:,} 件 ／ 対象外：{skipped:,} 件")
         self.issues = {}
         for issue in sorted(issues, key=lambda i: order.get(i.level, 3)):
-            item = self.tree.insert("", "end", values=(issue.level, issue.stage, issue.path, issue.message))
+            item = self.tree.insert("", "end", values=(issue.level, issue.code, issue.stage, issue.path,
+                                                       issue.message))
             self.paths[item] = Path(issue.path)
             self.issues[item] = issue
         self.tree.bind("<Double-1>", lambda e: self._open(open_folder))
@@ -708,9 +762,18 @@ class IssueListWindow(_ListWindow):
         issue = self.issues.get(item)
         if issue is None:
             return None, []
-        path = Path(issue.path)
-        lines = [f"{issue.level}（{issue.stage}）：{issue.message}", path.name, f"フォルダ：{path.parent}"]
-        return (path if path.is_file() else None), lines
+        path = Path(issue.path) if issue.path else None
+        title = CATALOG.get(issue.code, ("",))[0]
+        lines = [f"[{issue.code}] {title}" if issue.code else issue.level,
+                 f"現象：{issue.symptom or issue.stage + 'に失敗'}" if issue.level == ERROR else issue.message]
+        lines += [f"なぜ{n}：{why}" for n, why in enumerate(issue.whys, start=1)]
+        if issue.remedy:
+            lines.append(f"対処：{issue.remedy}")
+        if path is not None:
+            lines.append(f"ファイル：{path}")
+        if issue.run_id:
+            lines.append(f"実行ID：{issue.run_id}")
+        return (path if path is not None and path.is_file() else None), lines
 
     def _open(self, open_folder) -> None:
         item = self.tree.focus()
@@ -741,6 +804,7 @@ class ResultDialog(tk.Toplevel):
                 rows.append(("EXIF削除", f"{result.exif_removed:,} 枚"))
             rows.append(("出力先へ保存", f"{result.saved:,} 枚"))
         rows.append(("エラー", f"{result.error_count:,} 件"))
+        rows.append(("実行ID", result.run_id or "-"))
         for i, (label, value) in enumerate(rows, start=1):
             ttk.Label(frame, text=f"{label}：").grid(row=i, column=0, sticky="w", pady=1)
             ttk.Label(frame, text=value, style="Value.TLabel").grid(row=i, column=1, sticky="e", pady=1, padx=(24, 0))
@@ -759,6 +823,9 @@ class ResultDialog(tk.Toplevel):
                        command=lambda: self._open_report(result.report_path)).pack(side="left", padx=(6, 0))
         if result.error_count:
             ttk.Button(buttons, text="エラー一覧", command=show_issues).pack(side="left", padx=(6, 0))
+        if result.why_sheet_path is not None:
+            ttk.Button(buttons, text="なぜなぜ分析シート",
+                       command=lambda: self._open_report(result.why_sheet_path)).pack(side="left", padx=(6, 0))
         ttk.Button(buttons, text="閉じる", command=self.destroy).pack(side="right", padx=(12, 0))
         self.grab_set()
         self.focus_set()
@@ -770,8 +837,9 @@ class ResultDialog(tk.Toplevel):
             messagebox.showerror(APP_NAME, f"レポートを開けませんでした。\n{describe_error(exc)}", parent=self)
 
 
-def run(settings: Settings, log_dir: Path, initial_sources: Optional[List[Path]] = None) -> None:
+def run(settings: Settings, log_dir: Path, initial_sources: Optional[List[Path]] = None,
+        previous_exit: Optional[str] = None) -> None:
     root = tk.Tk()
     configure_fonts(root)
-    MainWindow(root, settings, log_dir, initial_sources)
+    MainWindow(root, settings, log_dir, initial_sources, previous_exit)
     root.mainloop()

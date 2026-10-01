@@ -31,8 +31,16 @@ class PreviewPane(ttk.Frame):
                                text="写真を選ぶと\nプレビューを表示します", fg="#555555",
                                compound="center", wraplength=size - 20, justify="center")
         self.canvas.pack()
-        self.info = ttk.Label(self, text="", justify="left", wraplength=size)
-        self.info.pack(anchor="w", pady=(8, 0), fill="x")
+        # 説明（エラーの「なぜ」など長くなることがあるので、スクロールできる枠にする）
+        info_frame = ttk.Frame(self)
+        info_frame.pack(fill="both", expand=True, pady=(8, 0))
+        self.info = tk.Text(info_frame, width=1, height=10, wrap="char", relief="flat", borderwidth=0,
+                            highlightthickness=0, background=self._background(), cursor="arrow",
+                            font="TkDefaultFont")
+        scroll = ttk.Scrollbar(info_frame, orient="vertical", command=self.info.yview)
+        self.info.configure(yscrollcommand=scroll.set, state="disabled")
+        self.info.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
         self._photo: Optional[tk.PhotoImage] = None
         self._generation = 0
         self._requests: "queue.Queue[Tuple[int, Path]]" = queue.Queue()
@@ -41,9 +49,21 @@ class PreviewPane(ttk.Frame):
         self._worker.start()
         self.after(50, self._poll)
 
+    def _background(self) -> str:
+        try:
+            return ttk.Style(self).lookup("TFrame", "background") or "#f0f0f0"
+        except tk.TclError:
+            return "#f0f0f0"
+
+    def info_text(self) -> str:
+        return self.info.get("1.0", "end").rstrip("\n")
+
     def show(self, path: Optional[Path], info_lines: List[str]) -> None:
         self._generation += 1
-        self.info.configure(text="\n".join(info_lines))
+        self.info.configure(state="normal")
+        self.info.delete("1.0", "end")
+        self.info.insert("1.0", "\n".join(info_lines))
+        self.info.configure(state="disabled")
         if path is None:
             self._set_image(None, "写真を選ぶと\nプレビューを表示します")
             return
