@@ -352,6 +352,40 @@ def build_minimal(byte_order: str, orientation: int = 1) -> bytes:
     return header + ifd
 
 
+TAG_DATETIME = 0x0132
+TAG_DATETIME_ORIGINAL = 0x9003
+
+
+def _ascii_value(t: _Tiff, entry: Entry) -> Optional[str]:
+    if entry.type != 2 or not 0 < entry.count <= 64:
+        return None
+    pos = entry.value_field if entry.count <= 4 else t.u32(entry.value_field)
+    t._check(pos, entry.count)
+    return bytes(t.buf[pos:pos + entry.count]).split(b"\x00", 1)[0].decode("ascii", "replace").strip() or None
+
+
+def read_datetime(buf) -> Optional[str]:
+    """撮影日時（DateTimeOriginal、無ければ DateTime）。「2024:07:01 09:30:00」の形。読めなければ None。"""
+    try:
+        t = _Tiff(buf)
+        ifd0 = t.entries(t.u32(4))
+        fallback = None
+        for entry in ifd0:
+            if entry.tag == TAG_EXIF_IFD:
+                for sub in t.entries(t.u32(entry.value_field)):
+                    if sub.tag == TAG_DATETIME_ORIGINAL:
+                        value = _ascii_value(t, sub)
+                        if value and value[:4].isdigit() and not value.startswith("0000"):
+                            return value
+            elif entry.tag == TAG_DATETIME:
+                fallback = _ascii_value(t, entry)
+        if fallback and fallback[:4].isdigit() and not fallback.startswith("0000"):
+            return fallback
+    except (CorruptImageError, struct.error):
+        return None
+    return None
+
+
 def keepable_orientation(value: Optional[int]) -> int:
     return value if value is not None and 1 <= value <= 8 else 1
 

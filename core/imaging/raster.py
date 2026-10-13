@@ -220,6 +220,7 @@ ORIENTATION_STEPS = {
 }
 _OPS = {"flip_h": flip_horizontal, "flip_v": flip_vertical, "rot90": rotate_90, "rot180": rotate_180,
         "rot270": rotate_270}
+OPERATIONS = _OPS
 
 
 def apply_orientation(r: Raster, orientation: int) -> Raster:

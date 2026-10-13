@@ -102,8 +102,8 @@ class MainWindow:
     def _build(self) -> None:
         root = self.root
         root.title(f"{APP_NAME} {APP_VERSION}")
-        root.geometry("780x800")
-        root.minsize(680, 740)
+        root.geometry("780x840")
+        root.minsize(680, 780)
         style = ttk.Style(root)
         if "vista" not in style.theme_names() and "clam" in style.theme_names():
             style.theme_use("clam")
@@ -125,8 +125,11 @@ class MainWindow:
         ttk.Label(header, text="Photo Cleaner", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(header, text="写真はこのパソコンの中だけで処理します（外部へは送信しません）。",
                   style="Sub.TLabel").grid(row=1, column=0, sticky="w")
-        ttk.Button(header, text="画像の変換・サイズ変更", command=self._open_converter).grid(
-            row=0, column=1, rowspan=2, sticky="e")
+        tools = ttk.Frame(header)
+        tools.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Button(tools, text="写真を探す（ドライブ・SDカード）", command=self._open_finder).pack(side="left")
+        ttk.Button(tools, text="A4 に並べて印刷", command=self._open_print).pack(side="left", padx=(6, 0))
+        ttk.Button(tools, text="画像の変換・サイズ変更", command=self._open_converter).pack(side="left", padx=(6, 0))
 
         # --- 1. 写真の指定
         box = ttk.LabelFrame(outer, text=SOURCES_TITLE, padding=PAD)
@@ -612,6 +615,25 @@ class MainWindow:
 
         logger.info("画像の変換画面を開きました")
         ConvertWindow(self.root)
+
+    # ================================================================ 写真を探す・印刷
+    def _open_finder(self) -> None:
+        from gui.convert_window import ConvertWindow
+        from gui.photo_finder_window import PhotoFinderWindow
+        from gui.print_window import PrintWindow
+
+        logger.info("写真を探す画面を開きました")
+        PhotoFinderWindow(self.root, [
+            ("A4 に並べて印刷", lambda paths: PrintWindow(self.root, paths)),
+            ("形式変換・サイズ変更", lambda paths: ConvertWindow(self.root, paths)),
+            ("重複・GPS の処理に追加", lambda paths: self._add_sources(paths, "写真を探す")),
+        ])
+
+    def _open_print(self) -> None:
+        from gui.print_window import PrintWindow
+
+        logger.info("印刷の画面を開きました")
+        PrintWindow(self.root)
 
     # ================================================================ 設定・ログ
     def _open_settings(self) -> None:

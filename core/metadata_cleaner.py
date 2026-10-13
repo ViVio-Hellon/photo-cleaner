@@ -41,6 +41,7 @@ class MetadataInfo:
     has_exif: bool = False  # 向き以外の EXIF / XMP / テキスト情報があるか
     orientation: Optional[int] = None
     rotation: int = 0  # HEIF の irot（反時計回りに 90 度 × この数）
+    taken: Optional[str] = None  # 撮影日時（EXIF の「2024:07:01 09:30:00」の形）
     other_tag_count: int = 0
     exif_fingerprints: List[tuple] = field(default_factory=list)  # GPS 以外の EXIF の中身（検証用）
     warnings: List[str] = field(default_factory=list)
@@ -97,6 +98,8 @@ def _apply_exif(info: MetadataInfo, tiff: bytes, label: str, first_exif: bool) -
     info.other_tag_count += summary.other_tag_count
     if first_exif and summary.orientation is not None:
         info.orientation = summary.orientation
+    if info.taken is None:
+        info.taken = exif_mod.read_datetime(tiff)
 
 
 def _apply_xmp(info: MetadataInfo, body: bytes, label: str) -> None:

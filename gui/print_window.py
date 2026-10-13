@@ -1,0 +1,737 @@
+"""選んだ写真を A4 の用紙に並べて印刷する画面。
+
+写真の追加（ファイル・フォルダ・ドラッグ＆ドロップ・「写真を探す」）→ 並べ方を選ぶ →
+プレビューで確かめる → いつものプリンターの画面でプリンター・部数を選んで印刷。
+PDF にしたいときは、プリンターの画面で「Microsoft Print to PDF」を選ぶ。
+写真ファイルは読むだけで、書き換えない。
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, font as tkfont, messagebox, ttk
+from typing import Dict, List, Optional
+
+from config import APP_NAME
+from core.imaging import batch, converter
+from core.printing import job, layout as lay, win_printer
+from gui.progress import ProgressTracker, format_duration, make_stages
+from gui.thumbnail import bgra_to_ppm
+from gui.win_dnd import FileDropTarget
+from utils.file_utils import Cancelled, describe_error, open_file, open_in_explorer
+from utils.logging_utils import current_log_dir, run_context
+
+logger = logging.getLogger(__name__)
+
+PAD = 10
+PREVIEW_W, PREVIEW_H = 470, 640
+NO_PHOTOS = "写真を追加してください（ドラッグ＆ドロップ、「写真を探す」からも追加できます）"
+MARGINS = ["5", "10", "15", "20"]
+CACHE_LIMIT = 240
+
+
+class PrintWindow(tk.Toplevel):
+    def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
+        super().__init__(parent)
+        self.title("A4 に並べて印刷")
+        self.geometry("1240x880")
+        self.minsize(1100, 820)
+        self.transient(parent)
+
+        self.photos: List[job.PrintPhoto] = []
+        self.issues = []  # 追加できなかったもの（画像でない・読めない）
+        self.pages: List[job.PagePlan] = []
+        self.frame_error = ""
+        self.page_index = 0
+        self.events: "queue.Queue[tuple]" = queue.Queue()
+        self.worker: Optional[threading.Thread] = None
+        self.worker_kind = ""
+        self.cancel_event = threading.Event()
+        self.pending: List[List[Path]] = []  # 追加中に、さらに追加されたもの
+        self.tracker: Optional[ProgressTracker] = None
+        self.preview_cache: Dict[tuple, Optional[bytes]] = {}
+        self.preview_images: List[tk.PhotoImage] = []
+        self.preview_generation = 0
+        self.preview_requests: "queue.Queue[tuple]" = queue.Queue()
+        self._refresh_job = None
+        self.fonts: Dict[int, tkfont.Font] = {}
+
+        self.var_orientation = tk.StringVar(value=lay.PORTRAIT)
+        self.var_arrangement = tk.StringVar(value=lay.ARRANGEMENT_BY_KEY["4"].label)
+        self.var_fit = tk.StringVar(value=lay.FIT_WHOLE)
+        self.var_rotate = tk.BooleanVar(value=False)
+        self.var_caption = tk.StringVar(value=dict(lay.CAPTIONS)[lay.CAPTION_NONE])
+        self.var_title = tk.StringVar()
+        self.var_page_numbers = tk.BooleanVar(value=True)
+        self.var_margin = tk.StringVar(value="10")
+        self.var_count = tk.StringVar(value="")
+        self.var_summary = tk.StringVar(value=NO_PHOTOS)
+        self.var_page = tk.StringVar(value="")
+        self.var_status = tk.StringVar(value="")
+        self.var_percent = tk.StringVar(value="")
+        self.var_time = tk.StringVar(value="")
+
+        self._build()
+        self.drop_target = FileDropTarget(self, lambda paths: self.events.put(("drop", paths)))
+        self.after(300, self._enable_drop)
+        self.preview_thread = threading.Thread(target=self._preview_work, name="photo-cleaner-print-preview",
+                                               daemon=True)
+        self.preview_thread.start()
+        self.after(100, self._poll)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        for var in (self.var_orientation, self.var_arrangement, self.var_fit, self.var_rotate, self.var_caption,
+                    self.var_title, self.var_page_numbers, self.var_margin):
+            var.trace_add("write", lambda *a: self._schedule_refresh())
+        self._refresh()
+        if initial:
+            self.after(200, lambda: self.add_paths([Path(p) for p in initial], "起動時の指定"))
+
+    # ================================================================ 画面
+    def _build(self) -> None:
+        outer = ttk.Frame(self, padding=PAD)
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(2, weight=1)
+        outer.rowconfigure(0, weight=1)
+
+        # 1. 写真
+        left = ttk.LabelFrame(outer, text=" 1. 印刷する写真 ", padding=PAD)
+        left.grid(row=0, column=0, sticky="nsew")
+        left.rowconfigure(3, weight=1)
+        left.columnconfigure(0, weight=1)
+        add = ttk.Frame(left)
+        add.grid(row=0, column=0, sticky="ew")
+        self.btn_files = ttk.Button(add, text="画像を追加", command=self._choose_files)
+        self.btn_folder = ttk.Button(add, text="フォルダを追加", command=self._choose_folder)
+        self.btn_files.pack(side="left")
+        self.btn_folder.pack(side="left", padx=(6, 0))
+        self.btn_find = ttk.Button(left, text="写真を探す（ドライブ・SDカード）", command=self._open_finder)
+        self.btn_find.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(left, textvariable=self.var_count, style="Sub.TLabel").grid(row=2, column=0, sticky="w",
+                                                                               pady=(6, 2))
+        list_frame = ttk.Frame(left)
+        list_frame.grid(row=3, column=0, sticky="nsew")
+        list_frame.rowconfigure(0, weight=1)
+        list_frame.columnconfigure(0, weight=1)
+        self.photo_list = tk.Listbox(list_frame, width=34, activestyle="none", borderwidth=1, relief="solid",
+                                     highlightthickness=0, selectmode="extended", exportselection=False)
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.photo_list.yview)
+        self.photo_list.configure(yscrollcommand=scroll.set)
+        self.photo_list.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.photo_list.bind("<<ListboxSelect>>", lambda e: self._show_selected_page())
+        order = ttk.Frame(left)
+        order.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        self.order_buttons = [
+            ttk.Button(order, text="↑", width=3, command=lambda: self._move(-1)),
+            ttk.Button(order, text="↓", width=3, command=lambda: self._move(1)),
+            ttk.Button(order, text="外す", command=self._remove),
+            ttk.Button(order, text="すべて外す", command=self._clear),
+        ]
+        for i, button in enumerate(self.order_buttons):
+            button.pack(side="left", padx=(0 if i == 0 else 4, 0))
+        sort = ttk.Frame(left)
+        sort.grid(row=5, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(sort, text="並び順：").pack(side="left")
+        self.sort_buttons = [
+            ttk.Button(sort, text="名前順", command=lambda: self._sort("name")),
+            ttk.Button(sort, text="撮影日順", command=lambda: self._sort("taken")),
+        ]
+        for button in self.sort_buttons:
+            button.pack(side="left", padx=(4, 0))
+        self.drop_hint = ttk.Label(left, text="画像やフォルダをこの画面へドラッグ＆ドロップできます。",
+                                   style="Sub.TLabel", wraplength=280, justify="left")
+
+        # 2. 並べ方
+        mid = ttk.LabelFrame(outer, text=" 2. 並べ方 ", padding=PAD)
+        mid.grid(row=0, column=1, sticky="nsew", padx=(PAD, 0))
+        row = 0
+
+        def label(text):
+            nonlocal row
+            ttk.Label(mid, text=text).grid(row=row, column=0, sticky="w", pady=(10 if row else 0, 2))
+            row += 1
+
+        label("用紙")
+        ttk.Label(mid, text="A4（210×297mm）", style="Value.TLabel").grid(row=row, column=0, sticky="w")
+        row += 1
+        label("用紙の向き")
+        line = ttk.Frame(mid)
+        line.grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Radiobutton(line, text="縦", value=lay.PORTRAIT, variable=self.var_orientation).pack(side="left")
+        ttk.Radiobutton(line, text="横", value=lay.LANDSCAPE, variable=self.var_orientation).pack(
+            side="left", padx=(12, 0))
+        label("1ページに並べる枚数")
+        ttk.Combobox(mid, textvariable=self.var_arrangement, values=[a.label for a in lay.ARRANGEMENTS],
+                     state="readonly", width=28).grid(row=row, column=0, sticky="w")
+        row += 1
+        label("写真の合わせ方")
+        ttk.Radiobutton(mid, text="写真全体を入れる（枠に余白が出ることがある）", value=lay.FIT_WHOLE,
+                        variable=self.var_fit).grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Radiobutton(mid, text="枠いっぱいに入れる（はみ出す部分は切る）", value=lay.FIT_FILL,
+                        variable=self.var_fit).grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Checkbutton(mid, text="写真を回して枠の向きに合わせる（大きく入る）", variable=self.var_rotate).grid(
+            row=row, column=0, sticky="w", pady=(4, 0))
+        row += 1
+        ttk.Label(mid, text="縦長の写真が横向きに印刷されることがあります", style="Sub.TLabel").grid(
+            row=row, column=0, sticky="w", padx=(22, 0))
+        row += 1
+        label("写真の下に入れる文字")
+        ttk.Combobox(mid, textvariable=self.var_caption, values=[name for _, name in lay.CAPTIONS],
+                     state="readonly", width=28).grid(row=row, column=0, sticky="w")
+        row += 1
+        label("タイトル（各ページの上に入れる。空なら入れない）")
+        ttk.Entry(mid, textvariable=self.var_title, width=32).grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Checkbutton(mid, text="ページ番号を入れる", variable=self.var_page_numbers).grid(
+            row=row, column=0, sticky="w", pady=(10, 0))
+        row += 1
+        label("用紙の端の余白")
+        line = ttk.Frame(mid)
+        line.grid(row=row, column=0, sticky="w")
+        row += 1
+        ttk.Combobox(line, textvariable=self.var_margin, values=MARGINS, state="readonly", width=5).pack(side="left")
+        ttk.Label(line, text="mm").pack(side="left", padx=(4, 0))
+        ttk.Label(mid, text="写真ファイルは読むだけで、書き換えません。\n"
+                            "PDFにしたいときは、プリンターの画面で\n「Microsoft Print to PDF」を選んでください。",
+                  style="Sub.TLabel", justify="left").grid(row=row, column=0, sticky="w",
+                                                                          pady=(16, 0))
+
+        # 3. プレビュー
+        right = ttk.LabelFrame(outer, text=" 3. プレビュー ", padding=PAD)
+        right.grid(row=0, column=2, sticky="nsew", padx=(PAD, 0))
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(1, weight=1)
+        nav = ttk.Frame(right)
+        nav.grid(row=0, column=0, sticky="ew")
+        self.btn_prev = ttk.Button(nav, text="◀ 前のページ", command=lambda: self._go_page(-1))
+        self.btn_next = ttk.Button(nav, text="次のページ ▶", command=lambda: self._go_page(1))
+        self.btn_prev.pack(side="left")
+        ttk.Label(nav, textvariable=self.var_page, width=14, anchor="center").pack(side="left", padx=8)
+        self.btn_next.pack(side="left")
+        self.canvas = tk.Canvas(right, width=PREVIEW_W, height=PREVIEW_H, background="#c8c8c8",
+                                highlightthickness=0)
+        self.canvas.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        self.canvas.bind("<Configure>", lambda e: self._schedule_refresh(keep_cache=True))
+
+        # 進み具合とボタン
+        bottom = ttk.Frame(outer)
+        bottom.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(PAD, 0))
+        bottom.columnconfigure(0, weight=1)
+        ttk.Label(bottom, textvariable=self.var_summary, style="Value.TLabel").grid(row=0, column=0, columnspan=2,
+                                                                                   sticky="w")
+        self.progress = ttk.Progressbar(bottom, mode="determinate", maximum=1000)
+        self.progress.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(bottom, textvariable=self.var_percent, width=5, anchor="e").grid(row=1, column=1, padx=(6, 0))
+        ttk.Label(bottom, textvariable=self.var_status, wraplength=1150, justify="left").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(bottom, textvariable=self.var_time, style="Sub.TLabel").grid(row=3, column=0, sticky="w")
+        actions = ttk.Frame(bottom)
+        actions.grid(row=4, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
+        self.btn_issues = ttk.Button(actions, text="追加できなかった写真・エラー", command=self._show_issues)
+        self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel)
+        self.btn_print = ttk.Button(actions, text="印刷…", style="Start.TButton", command=self._print)
+        self.btn_issues.pack(side="left")
+        self.btn_cancel.pack(side="left", padx=(8, 0))
+        self.btn_print.pack(side="left", padx=(8, 0))
+        ttk.Button(actions, text="閉じる", command=self._close).pack(side="left", padx=(8, 0))
+        if not win_printer.is_available():
+            ttk.Label(actions, text="（印刷は Windows でできます）", style="Sub.TLabel").pack(side="left", padx=(8, 0))
+        self._update_buttons()
+
+    def _enable_drop(self) -> None:
+        if self.drop_target.enable():
+            self.drop_hint.grid(row=6, column=0, sticky="w", pady=(6, 0))
+
+    # ================================================================ 設定
+    def settings(self) -> lay.PrintSettings:
+        arrangement = next((a.key for a in lay.ARRANGEMENTS if a.label == self.var_arrangement.get()), "4")
+        caption = next((k for k, name in lay.CAPTIONS if name == self.var_caption.get()), lay.CAPTION_NONE)
+        try:
+            margin = float(self.var_margin.get())
+        except ValueError:
+            margin = 10.0
+        return lay.PrintSettings(orientation=self.var_orientation.get(), arrangement=arrangement,
+                                 fit=self.var_fit.get(), auto_rotate=bool(self.var_rotate.get()), caption=caption,
+                                 title=self.var_title.get(), page_numbers=bool(self.var_page_numbers.get()),
+                                 margin_mm=margin)
+
+    def _schedule_refresh(self, keep_cache: bool = True) -> None:
+        if self._refresh_job is not None:
+            try:
+                self.after_cancel(self._refresh_job)
+            except tk.TclError:
+                pass
+        self._refresh_job = self.after(150, self._refresh)
+
+    def _refresh(self) -> None:
+        """並べ方を計算し直して、プレビューを描き直す。"""
+        self._refresh_job = None
+        settings = self.settings()
+        try:
+            frame = lay.page_frame(settings)
+            self.pages = job.plan_pages(self.photos, settings, frame)
+            self.frame_error = ""
+            self.var_summary.set(lay.describe(settings, frame, len(self.photos)) if self.photos else NO_PHOTOS)
+        except ValueError as exc:
+            self.pages, self.frame_error = [], str(exc)
+            self.var_summary.set(f"この設定では並べられません：{exc}")
+        self.page_index = min(self.page_index, max(0, len(self.pages) - 1))
+        self._draw_page()
+        self._update_buttons()
+
+    # ================================================================ 写真の追加・並べ替え
+    def _choose_files(self) -> None:
+        patterns = " ".join(f"*{e} *{e.upper()}" for e in sorted(converter.INPUT_EXTENSIONS))
+        paths = filedialog.askopenfilenames(parent=self, title="印刷する画像を選択",
+                                            filetypes=[("画像", patterns), ("すべてのファイル", "*.*")])
+        if paths:
+            self.add_paths([Path(p) for p in paths], "ファイル選択")
+
+    def _choose_folder(self) -> None:
+        path = filedialog.askdirectory(parent=self, title="印刷する写真のフォルダを選択", mustexist=True)
+        if path:
+            self.add_paths([Path(path)], "フォルダ選択")
+
+    def _open_finder(self) -> None:
+        from gui.photo_finder_window import PhotoFinderWindow
+
+        PhotoFinderWindow(self, [("この写真を印刷に追加", lambda paths: self.add_paths(paths, "写真を探す"))])
+
+    def add_paths(self, paths: List[Path], how: str) -> None:
+        """画像・フォルダを追加する（フォルダは中身を調べる）。"""
+        if not paths:
+            return
+        if self._busy():
+            if self.worker_kind == "print":
+                self.bell()
+                messagebox.showinfo(APP_NAME, "印刷中のため追加できません。終わってからもう一度追加してください。",
+                                    parent=self)
+                return
+            self.pending.append(list(paths))
+            return
+        logger.info("印刷する写真を追加（%s）: %d 件", how, len(paths),
+                    extra={"event": {"type": "print_sources", "how": how, "paths": [str(p) for p in paths]}})
+        known = {str(p.path) for p in self.photos}
+        self.var_status.set("写真を調べています…")
+
+        def work(cancel, progress):
+            found = batch.collect_images(paths, True, cancel)
+            new = [item.path for item in found.items if str(item.path) not in known]
+            photos = job.inspect_photos(new, cancel, lambda i, n, name: progress("inspect", i, n, name))
+            return found.issues, photos
+
+        self._run("add", work)
+
+    def _on_added(self, issues, photos: List[job.PrintPhoto]) -> None:
+        self.issues.extend(issues)
+        self.photos.extend(photos)
+        bad = sum(1 for p in photos if not p.ok)
+        text = f"{len(photos):,}枚を追加しました"
+        if bad:
+            text += f"（うち {bad:,}枚は読めないため「読み込めません」と印刷されます。外すこともできます）"
+        if issues:
+            text += f"／追加できなかったもの {len(issues):,}件"
+        self.var_status.set(text)
+        self._refresh_list()
+        self._refresh()
+        if self.pending:
+            paths = [p for group in self.pending for p in group]
+            self.pending = []
+            self.add_paths(paths, "追加中に指定")
+
+    def _refresh_list(self) -> None:
+        self.photo_list.delete(0, "end")
+        for i, photo in enumerate(self.photos, start=1):
+            mark = "" if photo.ok else "（読めません）"
+            self.photo_list.insert("end", f"{i:>3}. {photo.path.name}{mark}")
+            if not photo.ok:
+                self.photo_list.itemconfigure("end", foreground="#b00020")
+        bad = sum(1 for p in self.photos if not p.ok)
+        self.var_count.set(f"{len(self.photos):,}枚" + (f"（読めない写真 {bad:,}枚）" if bad else "")
+                           + ("　↑↓で順番を変えられます" if len(self.photos) > 1 else ""))
+
+    def _selected(self) -> List[int]:
+        return list(self.photo_list.curselection())
+
+    def _move(self, step: int) -> None:
+        selected = self._selected()
+        if not selected or self._busy():
+            return
+        if step < 0 and selected[0] == 0 or step > 0 and selected[-1] == len(self.photos) - 1:
+            return
+        order = selected if step < 0 else list(reversed(selected))
+        for i in order:
+            self.photos[i], self.photos[i + step] = self.photos[i + step], self.photos[i]
+        self._refresh_list()
+        for i in selected:
+            self.photo_list.selection_set(i + step)
+        self.photo_list.see(selected[0] + step)
+        self._refresh()
+        self._show_selected_page()
+
+    def _remove(self) -> None:
+        selected = set(self._selected())
+        if not selected or self._busy():
+            return
+        self.photos = [p for i, p in enumerate(self.photos) if i not in selected]
+        self._refresh_list()
+        self._refresh()
+
+    def _clear(self) -> None:
+        if self._busy() or not self.photos:
+            return
+        self.photos = []
+        self.issues = []
+        self.page_index = 0
+        self._refresh_list()
+        self.var_status.set("")
+        self._refresh()
+
+    def _sort(self, key: str) -> None:
+        if self._busy() or not self.photos:
+            return
+        from core.photo_scanner import natural_key
+
+        if key == "taken":
+            # 撮影日が分からない写真は、ファイルの日時で並べる
+            def taken(p: job.PrintPhoto):
+                if p.info and p.info.taken:
+                    return p.info.taken.replace(":", "")
+                try:
+                    return time.strftime("%Y%m%d %H%M%S", time.localtime(p.path.stat().st_mtime))
+                except OSError:
+                    return "99999999"
+            self.photos.sort(key=lambda p: (taken(p), natural_key(p.path.name)))
+        else:
+            self.photos.sort(key=lambda p: (natural_key(p.path.name), str(p.path)))
+        self._refresh_list()
+        self._refresh()
+
+    def _show_selected_page(self) -> None:
+        selected = self._selected()
+        if not selected or not self.pages:
+            return
+        try:
+            per_page = lay.page_frame(self.settings()).per_page
+        except ValueError:
+            return
+        index = selected[0] // per_page
+        if index != self.page_index:
+            self.page_index = index
+            self._draw_page()
+            self._update_buttons()
+
+    # ================================================================ プレビュー
+    def _go_page(self, step: int) -> None:
+        index = self.page_index + step
+        if 0 <= index < len(self.pages):
+            self.page_index = index
+            self._draw_page()
+            self._update_buttons()
+
+    def _draw_page(self) -> None:
+        canvas = self.canvas
+        canvas.delete("all")
+        self.preview_images = []
+        self.preview_generation += 1
+        cw = max(100, canvas.winfo_width() if canvas.winfo_width() > 1 else PREVIEW_W)
+        ch = max(100, canvas.winfo_height() if canvas.winfo_height() > 1 else PREVIEW_H)
+        settings = self.settings()
+        width, height = settings.page_size()
+        scale = min((cw - 24) / width, (ch - 24) / height)  # 1mm あたりの点
+        ox, oy = (cw - width * scale) / 2, (ch - height * scale) / 2
+        self.preview_origin = (ox, oy, scale)
+        canvas.create_rectangle(ox + 3, oy + 3, ox + width * scale + 3, oy + height * scale + 3, fill="#9a9a9a",
+                                outline="")
+        canvas.create_rectangle(ox, oy, ox + width * scale, oy + height * scale, fill="white", outline="#888888")
+        if self.frame_error:
+            canvas.create_text(cw / 2, ch / 2, text=self.frame_error, width=width * scale - 40, fill="#b00020")
+            self.var_page.set("")
+            return
+        if not self.pages:
+            canvas.create_text(cw / 2, ch / 2, text="写真を追加すると、\nここに印刷の見本が出ます",
+                               fill="#777777", justify="center")
+            self.var_page.set("")
+            return
+        page = self.pages[self.page_index]
+        self.var_page.set(f"{page.number} / {page.total} ページ")
+        frame = lay.page_frame(settings)
+
+        def box(r: lay.Rect):
+            return ox + r.x * scale, oy + r.y * scale, ox + r.right * scale, oy + r.bottom * scale
+
+        small = max(7, int(scale * 2.6))
+        if frame.title is not None and page.title:
+            x0, y0, x1, y1 = box(frame.title)
+            canvas.create_text(x0, (y0 + y1) / 2, text=page.title, anchor="w", width=x1 - x0,
+                               font=("TkDefaultFont", max(8, int(scale * lay.TITLE_MM * 0.42)), "bold"))
+        for slot in frame.slots:
+            canvas.create_rectangle(*box(slot.photo), outline="#d6d6d6", dash=(2, 3))
+        for placed in page.placed:
+            x0, y0, x1, y1 = box(placed.drawn)
+            if not placed.photo.ok:
+                self._placeholder(placed.slot.photo, box, "読み込めません")
+            else:
+                size = (max(1, round(x1 - x0)), max(1, round(y1 - y0)))
+                key = (str(placed.photo.path), size, settings.fit, placed.rotate)
+                tag = f"p{id(placed)}"
+                canvas.create_rectangle(x0, y0, x1, y1, fill="#eeeeee", outline="", tags=tag)
+                canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text="読み込み中…", fill="#888888",
+                                   font=("TkDefaultFont", small), tags=tag)
+                if key in self.preview_cache:
+                    self._show_preview_image(tag, (x0, y0), self.preview_cache[key], placed.slot.photo, box)
+                else:
+                    self.preview_requests.put((self.preview_generation, key, placed.photo.info, tag, (x0, y0),
+                                               placed.slot.photo))
+            if placed.caption and placed.slot.caption is not None:
+                cx0, cy0, cx1, cy1 = box(placed.slot.caption)
+                font = self._font(small)
+                canvas.create_text((cx0 + cx1) / 2, (cy0 + cy1) / 2, text=_ellipsis(placed.caption, cx1 - cx0, font),
+                                   font=font)
+        if frame.footer is not None:
+            x0, y0, x1, y1 = box(frame.footer)
+            canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=page.footer_text(), font=self._font(small))
+
+    def _font(self, size: int) -> tkfont.Font:
+        if size not in self.fonts:
+            base = tkfont.nametofont("TkDefaultFont")
+            self.fonts[size] = tkfont.Font(self, family=base.cget("family"), size=size)
+        return self.fonts[size]
+
+    def _placeholder(self, rect: lay.Rect, box, text: str, tag: str = "") -> None:
+        x0, y0, x1, y1 = box(rect)
+        self.canvas.create_rectangle(x0, y0, x1, y1, fill="#e6e6e6", outline="#999999", tags=tag)
+        self.canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=text, fill="#555555", width=max(20, x1 - x0 - 6),
+                                justify="center", font=("TkDefaultFont", 8), tags=tag)
+
+    def _show_preview_image(self, tag: str, origin, ppm: Optional[bytes], slot_rect, box) -> None:
+        self.canvas.delete(tag)
+        if ppm is None:
+            self._placeholder(slot_rect, box, "プレビューできません\n（印刷はできることがあります）", tag)
+            return
+        try:
+            photo = tk.PhotoImage(data=ppm, format="PPM")
+        except tk.TclError:
+            self._placeholder(slot_rect, box, "プレビューできません", tag)
+            return
+        self.preview_images.append(photo)
+        self.canvas.create_image(round(origin[0]), round(origin[1]), image=photo, anchor="nw", tags=tag)
+
+    def _preview_work(self) -> None:
+        """プレビュー用に、写真を枠の大きさで読み込む（別スレッド）。"""
+        while True:
+            generation, key, info, tag, origin, slot_rect = self.preview_requests.get()
+            if generation != self.preview_generation:
+                continue  # もう別のページ・設定を表示している
+            _, size, fit, rotate = key
+            try:
+                raster = converter.load_fitted(info, size, fit, rotate)
+                ppm = bgra_to_ppm(raster.data, raster.width, raster.height)
+            except Exception as exc:
+                logger.debug("プレビューを作れません: %s (%s)", info.path, exc)
+                ppm = None
+            self.events.put(("preview", generation, key, tag, origin, slot_rect, ppm))
+
+    # ================================================================ 印刷
+    def _print(self) -> None:
+        if self._busy() or not self.pages:
+            return
+        if not win_printer.is_available():
+            messagebox.showinfo(APP_NAME, "印刷は Windows でできます。", parent=self)
+            return
+        settings = self.settings()
+        try:
+            choice = win_printer.choose_printer(int(self.wm_frame(), 16), len(self.pages), settings.orientation)
+        except win_printer.NoPrinterError:
+            messagebox.showwarning(APP_NAME, "プリンターが設定されていません。\nWindows の「設定」→「プリンターとスキャナー」で"
+                                             "プリンターを追加してください。", parent=self)
+            return
+        except Exception as exc:
+            from core.diagnostics import record_failure
+
+            issue = record_failure(logger, "", "印刷（プリンターの選択）", exc)
+            messagebox.showerror(APP_NAME, f"プリンターの画面を開けませんでした。\n[{issue.code}] {issue.message}",
+                                 parent=self)
+            return
+        if choice is None:
+            self.var_status.set("印刷を取りやめました。")
+            return
+        photos = list(self.photos)
+        self.tracker = ProgressTracker(make_stages([("print", "印刷", 1)]))
+        self.progress.configure(value=0)
+        self.var_percent.set("0%")
+        self.var_status.set(f"「{choice.device}」へ送っています…")
+        self._run("print", lambda cancel, progress: win_printer.print_photos(
+            choice, photos, settings, cancel, lambda i, n, text: progress("print", i, n, text)))
+
+    def _on_printed(self, outcome: win_printer.PrintOutcome) -> None:
+        self.progress.configure(value=1000 if not outcome.cancelled else self.progress["value"])
+        self.var_percent.set("100%" if not outcome.cancelled else self.var_percent.get())
+        self.var_time.set(f"かかった時間 {format_duration(outcome.seconds)}")
+        head = "印刷を中止しました" if outcome.cancelled else "プリンターへ送りました"
+        text = f"{head}：「{outcome.device}」 {outcome.pages:,}ページ・写真 {outcome.photos:,}枚"
+        if outcome.issues:
+            text += f"／読み込めなかった写真 {len(outcome.issues):,}枚（「追加できなかった写真・エラー」で確認できます）"
+            self.issues.extend(i for i in outcome.issues if i not in self.issues)
+        if outcome.notes:
+            text += "\n" + "\n".join(outcome.notes)
+        self.var_status.set(text)
+
+    # ================================================================ 作業（別スレッド）
+    def _busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def _run(self, kind: str, func) -> None:
+        self.cancel_event = threading.Event()
+        cancel, events = self.cancel_event, self.events
+        self.worker_kind = kind
+
+        def progress(stage: str, current: int, total: int, message: str) -> None:
+            events.put(("progress", stage, current, total, message))
+
+        def work() -> None:
+            with run_context("print" if kind == "print" else "print-add"):
+                try:
+                    events.put(("done", kind, func(cancel, progress)))
+                except Cancelled:
+                    events.put(("cancelled", kind))
+                except Exception as exc:
+                    from core.diagnostics import record_failure
+
+                    events.put(("failed", kind, record_failure(logger, "", "印刷" if kind == "print" else
+                                                               "印刷（写真の追加）", exc)))
+
+        self.worker = threading.Thread(target=work, name=f"photo-cleaner-{kind}", daemon=True)
+        self.worker.start()
+        self._update_buttons()
+
+    def _cancel(self) -> None:
+        if self._busy():
+            logger.info("印刷画面の中止ボタンが押されました（%s）", self.worker_kind)
+            self.cancel_event.set()
+            self.var_status.set("中止しています…")
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                event = self.events.get_nowait()
+                kind = event[0]
+                if kind == "progress":
+                    _, stage, current, total, message = event
+                    if stage == "print" and self.tracker is not None:
+                        fraction = self.tracker.update("print", current, total)
+                        self.progress.configure(value=round(fraction * 1000))
+                        self.var_percent.set(f"{int(fraction * 100)}%")
+                        self.var_status.set(f"印刷しています：{message}")
+                    else:
+                        self.var_status.set(f"写真を調べています：{message}（{current + 1:,}／{total:,}）")
+                elif kind == "preview":
+                    _, generation, key, tag, origin, slot_rect, ppm = event
+                    if len(self.preview_cache) > CACHE_LIMIT:
+                        self.preview_cache.clear()
+                    self.preview_cache[key] = ppm
+                    if generation == self.preview_generation:
+                        ox, oy, scale = self.preview_origin
+
+                        def box(r: lay.Rect):
+                            return ox + r.x * scale, oy + r.y * scale, ox + r.right * scale, oy + r.bottom * scale
+                        self._show_preview_image(tag, origin, ppm, slot_rect, box)
+                elif kind == "done":
+                    self.worker = None
+                    if event[1] == "add":
+                        self._on_added(*event[2])
+                    else:
+                        self._on_printed(event[2])
+                    self._update_buttons()
+                elif kind == "cancelled":
+                    self.worker = None
+                    self.var_status.set("中止しました。")
+                    self.pending = []
+                    self._update_buttons()
+                elif kind == "failed":
+                    self.worker = None
+                    issue = event[2]
+                    self.issues.append(issue)
+                    self.var_status.set(f"止まりました：[{issue.code}] {issue.message}")
+                    self._update_buttons()
+                    messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n実行ID：{issue.run_id}",
+                                         parent=self)
+                elif kind == "drop":
+                    paths = [Path(p) for p in event[1] if p]
+                    if paths:
+                        self.add_paths(paths, "ドラッグ＆ドロップ")
+        except queue.Empty:
+            pass
+        except tk.TclError:
+            return
+        if self._busy() and self.tracker is not None and self.worker_kind == "print":
+            self.var_time.set(self.tracker.time_text())
+        try:
+            self.after(100, self._poll)
+        except tk.TclError:
+            pass
+
+    def _update_buttons(self) -> None:
+        busy = self._busy()
+        printing = busy and self.worker_kind == "print"
+        has = bool(self.photos)
+        self.btn_print.configure(state="normal" if self.pages and not busy and win_printer.is_available()
+                                 else "disabled")
+        self.btn_cancel.configure(state="normal" if busy else "disabled")
+        for button in (self.btn_files, self.btn_folder, self.btn_find):
+            button.configure(state="disabled" if printing else "normal")
+        for button in self.order_buttons + self.sort_buttons:
+            button.configure(state="normal" if has and not busy else "disabled")
+        self.btn_prev.configure(state="normal" if self.page_index > 0 else "disabled")
+        self.btn_next.configure(state="normal" if self.page_index < len(self.pages) - 1 else "disabled")
+        self.btn_issues.configure(state="normal" if self.issues or any(not p.ok for p in self.photos)
+                                  else "disabled")
+
+    # ================================================================ その他
+    def _show_issues(self) -> None:
+        from gui.main_window import IssueListWindow
+
+        issues = list(self.issues) + [p.issue for p in self.photos if p.issue is not None and p.issue not in self.issues]
+        if issues:
+            IssueListWindow(self, issues, lambda path, select=False: self._open_folder(path, select),
+                            self._export_why_sheet)
+
+    def _export_why_sheet(self, issues, parent) -> None:
+        from core.diagnostics import write_why_sheet
+
+        try:
+            open_file(write_why_sheet(issues, current_log_dir() or Path.cwd()))
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"なぜなぜ分析シートを作れませんでした。\n{describe_error(exc)}", parent=parent)
+
+    def _open_folder(self, path: Path, select: bool = False) -> None:
+        try:
+            open_in_explorer(Path(path), select)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"フォルダを開けませんでした。\n{describe_error(exc)}", parent=self)
+
+    def _close(self) -> None:
+        if self._busy() and self.worker_kind == "print":
+            if not messagebox.askyesno(APP_NAME, "印刷中です。中止して閉じますか？", parent=self):
+                return
+        self.cancel_event.set()
+        self.preview_generation += 1
+        self.drop_target.disable()
+        self.destroy()
+
+
+def _ellipsis(text: str, width_px: float, font: tkfont.Font) -> str:
+    """プレビューの文字が枠からはみ出さないよう、後ろを「…」で切る（印刷でも同じように切る）。"""
+    if font.measure(text) <= width_px:
+        return text
+    while len(text) > 1 and font.measure(text + "…") > width_px:
+        text = text[:-1]
+    return text + "…"

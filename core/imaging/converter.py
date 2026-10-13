@@ -51,6 +51,7 @@ class SourceInfo:
     stored_size: Tuple[int, int] = (0, 0)  # ファイルに記録された（向きを直す前の）大きさ
     rotation: int = 0  # HEIF の irot
     file_size: int = 0
+    taken: Optional[str] = None  # 撮影日時（EXIF。無ければ None）
 
     @property
     def format_name(self) -> str:
@@ -119,10 +120,11 @@ def probe(path: Path) -> SourceInfo:
     size = path.stat().st_size
     if fmt is None:
         raise DecodeError("画像の形式を判別できません（JPG / PNG / GIF / WebP / HEIC / BMP / TIFF に対応）")
-    orientation, rotation, stored = 1, 0, (0, 0)
+    orientation, rotation, stored, taken = 1, 0, (0, 0), None
     if fmt in ("jpeg", "png", "heif"):
         info = inspect_file(path)
         stored = (info.width or 0, info.height or 0)
+        taken = info.taken
         if fmt == "heif":
             rotation = info.rotation
             orientation = _rotation_to_orientation(rotation)
@@ -141,7 +143,7 @@ def probe(path: Path) -> SourceInfo:
     if not all(stored):
         raise CodecUnavailableError(f"この環境では {fmt.upper()} の大きさを読み取れません")
     width, height = rs.oriented_size(stored[0], stored[1], orientation)
-    return SourceInfo(path, fmt, width, height, orientation, stored, rotation, size)
+    return SourceInfo(path, fmt, width, height, orientation, stored, rotation, size, taken)
 
 
 # ---------------------------------------------------------------- 変換
@@ -158,7 +160,8 @@ def output_path(request: ConvertRequest, size: Tuple[int, int]) -> Path:
     return unique_path(target)
 
 
-def _decode_with_wic(info: SourceInfo, plan: geometry.Plan, notes: List[str]) -> rs.Raster:
+def _decode_with_wic(info: SourceInfo, plan: geometry.Plan, notes: List[str],
+                     extra: Tuple[str, ...] = ()) -> rs.Raster:
     steps = rs.ORIENTATION_STEPS.get(info.orientation, ())
     if info.format == "heif" and info.rotation in (1, 3):
         # Windows の HEIF 読み込みが回転を済ませているか、大きさで見分ける
@@ -169,10 +172,10 @@ def _decode_with_wic(info: SourceInfo, plan: geometry.Plan, notes: List[str]) ->
     elif info.format == "heif" and info.rotation == 2:
         steps = ()  # 180 度は大きさで見分けられないため、Windows の読み込みに任せる
         notes.append("HEIC の 180 度回転は Windows の読み込みに任せました（向きが違う場合はログを添えて相談してください）")
-    return wic.decode(str(info.path), steps, plan.crop, plan.scaled)
+    return wic.decode(str(info.path), tuple(steps) + tuple(extra), plan.crop, plan.scaled)
 
 
-def _decode_pure(info: SourceInfo, plan: geometry.Plan) -> rs.Raster:
+def _decode_pure(info: SourceInfo, plan: geometry.Plan, extra: Tuple[str, ...] = ()) -> rs.Raster:
     data = info.path.read_bytes()
     if info.format == "png":
         image = png_codec.decode_png(data)
@@ -181,6 +184,8 @@ def _decode_pure(info: SourceInfo, plan: geometry.Plan) -> rs.Raster:
     else:
         raise CodecUnavailableError(f"この環境では {info.format_name} を読み込めません（Windows では読み込めます）")
     image = rs.apply_orientation(image, info.orientation)
+    for step in extra:
+        image = rs.OPERATIONS[step](image)
     if plan.needs_crop:
         image = rs.crop(image, *plan.crop)
     if plan.needs_scale:
@@ -265,3 +270,27 @@ def convert(request: ConvertRequest, progress: Optional[ProgressCallback] = None
                                                  "size": [image.width, image.height], "bytes": len(data),
                                                  "engine": engine, "notes": notes}})
     return result
+
+
+# ---------------------------------------------------------------- 枠に合わせて読み込む（印刷・プレビュー用）
+
+def load_fitted(info: SourceInfo, box: Tuple[int, int], fit: str = geometry.FIT_PAD,
+                rotate: bool = False) -> rs.Raster:
+    """写真を box（幅, 高さ）の枠に合わせた大きさで読み込む。
+
+    fit=FIT_PAD  … 写真全体が枠に収まる大きさ（枠より小さくなる側がある）
+    fit=FIT_CROP … 枠いっぱい（はみ出す部分は中央を残して切る）
+    rotate=True  … 時計回りに 90 度回してから合わせる（横長の写真を縦長の枠に入れるときなど）
+    """
+    source = (info.height, info.width) if rotate else (info.width, info.height)
+    p = geometry.plan(source, (max(1, box[0]), max(1, box[1])), fit)
+    if fit == geometry.FIT_PAD:  # 余白は付けない（紙の白がそのまま余白になる）
+        p = geometry.Plan(p.crop, p.scaled, p.scaled, (0, 0), p.source)
+    extra = ("rot90",) if rotate else ()
+    if wic.is_available():
+        image = _decode_with_wic(info, p, [], extra)
+    else:
+        image = _decode_pure(info, p, extra)
+    if not image.is_opaque():
+        image = rs.flatten(image)
+    return image
