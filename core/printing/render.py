@@ -13,7 +13,7 @@ import logging
 from typing import List, Tuple
 
 from core.diagnostics import record_failure
-from core.imaging import converter, raster as rs
+from core.imaging import converter, enhance as en, raster as rs
 from core.models import FileIssue
 from core.printing import layout as lay
 from core.printing.job import PagePlan, Placed
@@ -56,14 +56,23 @@ def draw_photo(painter, placed: Placed, settings: lay.PrintSettings):
         painter.placeholder(placed.slot.photo, f"読み込めません：{photo.path.name}")
         return photo.issue or record_failure(logger, photo.path, "印刷", ValueError("写真を読み込めません"))
     try:
-        _, _, w, h = lay.to_device(placed.drawn, painter.dpi, painter.offset)
-        size = lay.decode_size(photo.size, (w, h), (placed.drawn.w, placed.drawn.h), settings.fit, placed.rotate)
-        image = converter.load_fitted(photo.info, size, settings.fit, placed.rotate)
+        image = load_for_print(placed, settings, painter.dpi)
     except Exception as exc:
         painter.placeholder(placed.slot.photo, f"読み込めません：{photo.path.name}")
         return record_failure(logger, photo.path, "印刷", exc)
     painter.image(image, placed.drawn)  # 描く先の失敗（PainterError）は、そのまま上へ
     return None
+
+
+def load_for_print(placed: Placed, settings: lay.PrintSettings, dpi) -> rs.Raster:
+    """印刷する大きさで写真を読み込み、選ばれていれば文字をくっきりさせる加工をする。"""
+    photo = placed.photo
+    _, _, w, h = lay.to_device(placed.drawn, dpi)
+    upscale = en.needs_upscale(settings.enhance)
+    size = lay.decode_size(photo.size, (w, h), (placed.drawn.w, placed.drawn.h), settings.fit, placed.rotate,
+                           upscale=upscale)
+    image = converter.load_fitted(photo.info, size, settings.fit, placed.rotate)
+    return en.enhance(image, settings.enhance)
 
 
 class RasterPainter:

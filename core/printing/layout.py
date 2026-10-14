@@ -94,6 +94,7 @@ class PrintSettings:
     margin_mm: float = 10.0
     gap_mm: float = 4.0
     paper_mm: Tuple[float, float] = A4_MM  # 縦向きの幅・高さ
+    enhance: str = "none"  # 文字をくっきりさせる加工（core.imaging.enhance の MODES）
 
     def page_size(self) -> Tuple[float, float]:
         w, h = self.paper_mm
@@ -211,10 +212,11 @@ def place(source: Tuple[int, int], box: Rect, fit: str, rotate: bool) -> Rect:
 
 
 def decode_size(source: Tuple[int, int], dest_px: Tuple[int, int], dest_mm: Tuple[float, float], fit: str,
-                rotate: bool, max_dpi: int = MAX_PRINT_DPI) -> Tuple[int, int]:
+                rotate: bool, max_dpi: int = MAX_PRINT_DPI, upscale: bool = False) -> Tuple[int, int]:
     """写真を読み込む大きさ（ピクセル）。描く範囲と同じ比率で、
 
-    - 元の写真より大きくしない（拡大はプリンターに任せる）
+    - 元の写真より大きくしない（拡大はプリンターに任せる）。ただし upscale=True のときは、
+      印刷の細かさまでこちらで高画質に拡大する（拡大してから文字をくっきりさせる加工をするため）
     - max_dpi より細かくしない（大きな写真で memory を使いすぎない）
     """
     dw, dh = max(1, dest_px[0]), max(1, dest_px[1])
@@ -223,7 +225,7 @@ def decode_size(source: Tuple[int, int], dest_px: Tuple[int, int], dest_mm: Tupl
     cap_w = dest_mm[0] / 25.4 * max_dpi
     cap_h = dest_mm[1] / 25.4 * max_dpi
     factor = min(factor, cap_w / dw, cap_h / dh)
-    if sw > 0 and sh > 0:
+    if sw > 0 and sh > 0 and not upscale:
         # 描く範囲に対して、元の写真が何倍に引き伸ばされるか
         stretch = max(dw / sw, dh / sh) if fit == FIT_FILL else min(dw / sw, dh / sh)
         if stretch > 1:

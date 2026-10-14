@@ -92,6 +92,9 @@ class LayoutTest(unittest.TestCase):
         self.assertAlmostEqual(w, 190 / 25.4 * 300, delta=2)
         # 小さな写真は拡大しない（プリンターに任せる）
         self.assertEqual(lay.decode_size((400, 300), dest_px, dest_mm, lay.FIT_WHOLE, False), (400, 300))
+        # 加工するときは、印刷の細かさまで拡大して読み込む（300dpi まで）
+        w, h = lay.decode_size((400, 300), dest_px, dest_mm, lay.FIT_WHOLE, False, upscale=True)
+        self.assertAlmostEqual(w, 190 / 25.4 * 300, delta=2)
         # 回すときは、元の写真の縦横を入れ替えて考える
         self.assertEqual(lay.decode_size((300, 400), dest_px, dest_mm, lay.FIT_WHOLE, True), (400, 300))
 
@@ -183,6 +186,23 @@ class PageDrawingTest(unittest.TestCase):
         self.assertEqual((x, y, w, h), lay.to_device(frame.slots[0].photo, painter.dpi))  # 枠いっぱい
         self.assertGreater(decoded[1], decoded[0])  # 回した結果、縦長で読み込んでいる
         self.assertEqual(pixel_at(painter.raster(), x + 1, y + 1), (30, 160, 60))
+
+    def test_enhance_upscales_then_sharpens(self):
+        small = self.write("small.png", solid_png(40, 30, (90, 90, 90)))
+        photos = job.inspect_photos([small])
+        for mode, expect_upscale in (("none", False), ("sharp", False), ("strong", False), ("smooth", True)):
+            with self.subTest(mode=mode):
+                settings = lay.PrintSettings(arrangement="1", page_numbers=False, enhance=mode)
+                frame = lay.page_frame(settings)
+                painter = render.RasterPainter(frame.size, dpi=40)
+                drawn, _ = render.draw_page(painter, job.plan_pages(photos, settings, frame)[0], frame, settings)
+                self.assertEqual(drawn, 1)
+                (x, y, w, h), decoded = painter.images[0]
+                if expect_upscale:
+                    self.assertEqual(decoded, (w, h))  # 滑らかに：印刷の細かさまで拡大してからならす
+                else:
+                    self.assertEqual(decoded, (40, 30))  # 元の細かさで加工し、拡大はプリンターに任せる
+                self.assertEqual(pixel_at(painter.raster(), x + w // 2, y + h // 2), (90, 90, 90))
 
     def test_page_numbers_across_pages(self):
         paths = [self.write(f"{i}.png", solid_png(40, 30, (i * 20, 0, 0))) for i in range(5)]

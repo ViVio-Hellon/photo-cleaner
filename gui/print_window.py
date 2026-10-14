@@ -13,12 +13,13 @@ import queue
 import threading
 import time
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Dict, List, Optional
 
 from config import APP_NAME
-from core.imaging import batch, converter
+from core.imaging import batch, converter, enhance as en, raster as rs
 from core.printing import job, layout as lay, win_printer
 from gui.progress import ProgressTracker, format_duration, make_stages
 from gui.thumbnail import bgra_to_ppm
@@ -39,8 +40,8 @@ class PrintWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
         super().__init__(parent)
         self.title("印刷（A4 に並べて印刷）")
-        self.geometry("1240x880")
-        self.minsize(1100, 820)
+        self.geometry("1240x960")
+        self.minsize(1100, 900)
         self.transient(parent)
 
         self.photos: List[job.PrintPhoto] = []
@@ -69,6 +70,8 @@ class PrintWindow(tk.Toplevel):
         self.var_title = tk.StringVar()
         self.var_page_numbers = tk.BooleanVar(value=True)
         self.var_margin = tk.StringVar(value="10")
+        self.var_enhance = tk.StringVar(value=en.NONE)
+        self.var_enhance_note = tk.StringVar(value=en.DESCRIPTIONS[en.NONE])
         self.var_count = tk.StringVar(value="")
         self.var_summary = tk.StringVar(value=NO_PHOTOS)
         self.var_page = tk.StringVar(value="")
@@ -178,7 +181,7 @@ class PrintWindow(tk.Toplevel):
         for i, arrangement in enumerate(sizes):
             ttk.Radiobutton(counts, text=arrangement.label.split("の大きさ")[0], value=arrangement.key,
                             variable=self.var_arrangement).grid(row=2, column=i, sticky="w", pady=(4, 0))
-        ttk.Label(mid, text="L判（89×127mm）・2L判（127×178mm）・名刺（55×91mm）は、\nその大きさで入るだけ並べます",
+        ttk.Label(mid, text="L判・2L判・名刺は、その大きさで入るだけ並べます\n（89×127mm・127×178mm・55×91mm）",
                   style="Sub.TLabel", wraplength=320, justify="left").grid(row=row, column=0, sticky="w")
         row += 1
         label("写真の合わせ方")
@@ -193,6 +196,19 @@ class PrintWindow(tk.Toplevel):
         row += 1
         ttk.Label(mid, text="縦長の写真が横向きに印刷されることがあります", style="Sub.TLabel").grid(
             row=row, column=0, sticky="w", padx=(22, 0))
+        row += 1
+        label("文字をくっきりさせる加工（印刷のときに行う）")
+        modes = ttk.Frame(mid)
+        modes.grid(row=row, column=0, sticky="w")
+        row += 1
+        for i, (key, name) in enumerate(en.MODES):
+            ttk.Radiobutton(modes, text=name, value=key, variable=self.var_enhance,
+                            command=self._on_enhance_changed).pack(side="left", padx=(0 if i == 0 else 8, 0))
+        ttk.Label(mid, textvariable=self.var_enhance_note, style="Sub.TLabel", wraplength=320,
+                  justify="left").grid(row=row, column=0, sticky="w", pady=(2, 0))
+        row += 1
+        self.btn_sample = ttk.Button(mid, text="見本を見る（印刷の細かさで拡大）", command=self._open_sample)
+        self.btn_sample.grid(row=row, column=0, sticky="w", pady=(4, 0))
         row += 1
         label("写真の下に入れる文字")
         ttk.Combobox(mid, textvariable=self.var_caption, values=[name for _, name in lay.CAPTIONS],
@@ -271,7 +287,29 @@ class PrintWindow(tk.Toplevel):
         return lay.PrintSettings(orientation=self.var_orientation.get(), arrangement=arrangement,
                                  fit=self.var_fit.get(), auto_rotate=bool(self.var_rotate.get()), caption=caption,
                                  title=self.var_title.get(), page_numbers=bool(self.var_page_numbers.get()),
-                                 margin_mm=margin)
+                                 margin_mm=margin, enhance=self.var_enhance.get())
+
+    def _on_enhance_changed(self) -> None:
+        self.var_enhance_note.set(en.DESCRIPTIONS.get(self.var_enhance.get(), ""))
+        if self.var_enhance.get() != en.NONE:
+            self.var_enhance_note.set(self.var_enhance_note.get() + "\n画面のプレビューには出ません。「見本を見る」で確かめられます。")
+
+    def _open_sample(self) -> None:
+        """選んでいる写真（なければ表示中のページの 1 枚目）で、加工の見本を出す。"""
+        if not self.pages:
+            messagebox.showinfo(APP_NAME, "写真を追加してください。", parent=self)
+            return
+        placed = None
+        selected = self._selected()
+        if selected:
+            target = self.photos[selected[0]]
+            placed = next((p for page in self.pages for p in page.placed if p.photo is target), None)
+        if placed is None:
+            placed = self.pages[self.page_index].placed[0]
+        if not placed.photo.ok:
+            messagebox.showinfo(APP_NAME, "この写真は読み込めません。別の写真を選んでください。", parent=self)
+            return
+        EnhanceSampleWindow(self, placed, self.settings(), self.var_enhance)
 
     def _schedule_refresh(self, keep_cache: bool = True) -> None:
         if self._refresh_job is not None:
@@ -752,3 +790,145 @@ def _ellipsis(text: str, width_px: float, font: tkfont.Font) -> str:
     while len(text) > 1 and font.measure(text + "…") > width_px:
         text = text[:-1]
     return text + "…"
+
+
+class EnhanceSampleWindow(tk.Toplevel):
+    """加工の見本：写真の真ん中あたりを、印刷と同じ細かさ（300dpi 相当）で、加工なしと並べて見せる。"""
+
+    SIZE = 420
+
+    def __init__(self, parent: tk.Misc, placed: job.Placed, settings: lay.PrintSettings, var_mode: tk.StringVar):
+        super().__init__(parent)
+        self.title(f"加工の見本 - {placed.photo.path.name}")
+        self.geometry("920x620")
+        self.transient(parent)
+        self.var_mode = var_mode
+        self.base: Optional[rs.Raster] = None  # 印刷の大きさまで拡大した写真の、真ん中の部分
+        self.native: Optional[rs.Raster] = None  # 元の細かさ（印刷で 300dpi を超えない）
+        self.full: Optional[rs.Raster] = None  # 印刷の細かさまで拡大したもの（滑らかに用）
+        self.rect = (0, 0, 0, 0)
+        self.levels = None
+        self.images: List[tk.PhotoImage] = []
+        self.events: "queue.Queue[tuple]" = queue.Queue()
+        self.var_status = tk.StringVar(value="印刷と同じ細かさで読み込んでいます…")
+
+        outer = ttk.Frame(self, padding=PAD)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="写真の真ん中あたりを、印刷と同じ細かさで表示しています（画面では紙より大きく見えます）。",
+                  style="Sub.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        modes = ttk.Frame(outer)
+        modes.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 6))
+        ttk.Label(modes, text="加工：").pack(side="left")
+        for key, name in en.MODES:
+            ttk.Radiobutton(modes, text=name, value=key, variable=var_mode, command=self._redraw).pack(
+                side="left", padx=(0, 8))
+        self.titles = [tk.StringVar(value="加工なし（目安）"), tk.StringVar(value="")]
+        self.canvases = []
+        for col in range(2):
+            ttk.Label(outer, textvariable=self.titles[col], style="Value.TLabel").grid(row=2, column=col, sticky="w")
+            canvas = tk.Canvas(outer, width=self.SIZE, height=self.SIZE, background="#e6e6e6", highlightthickness=0)
+            canvas.grid(row=3, column=col, padx=(0 if col == 0 else PAD, 0), pady=(4, 0))
+            self.canvases.append(canvas)
+        ttk.Label(outer, textvariable=self.var_status, style="Sub.TLabel", wraplength=860, justify="left").grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Button(outer, text="閉じる", command=self.destroy).grid(row=5, column=1, sticky="e", pady=(8, 0))
+
+        threading.Thread(target=self._load, args=(placed, settings), daemon=True,
+                         name="photo-cleaner-enhance-sample").start()
+        self.after(100, self._poll)
+
+    def _load(self, placed: job.Placed, settings: lay.PrintSettings) -> None:
+        try:
+            info = placed.photo.info
+            # 加工なし・輪郭を強める加工は「元の細かさ」で、滑らかには「印刷の細かさ」で読み込む
+            native = converter.load_fitted(info, render_size(placed, replace(settings, enhance=en.NONE)),
+                                           settings.fit, placed.rotate)
+            target = render_size(placed, replace(settings, enhance=en.SMOOTH))
+            full = native if (native.width, native.height) == tuple(target) else \
+                converter.load_fitted(info, target, settings.fit, placed.rotate)
+            side = self.SIZE
+            w, h = min(side, full.width), min(side, full.height)
+            rect = ((full.width - w) // 2, (full.height - h) // 2, w, h)
+            self.events.put(("loaded", native, full, en.measure_levels(native), rect))
+        except Exception as exc:
+            self.events.put(("failed", str(exc)))
+
+    def _poll(self) -> None:
+        try:
+            event = self.events.get_nowait()
+        except queue.Empty:
+            try:
+                self.after(100, self._poll)
+            except tk.TclError:
+                pass
+            return
+        except tk.TclError:
+            return
+        if event[0] == "failed":
+            self.var_status.set(f"見本を作れませんでした：{event[1]}")
+            return
+        _, self.native, self.full, self.levels, self.rect = event
+        self.base = self.full
+        self._redraw()
+
+    def _view(self, mode: str) -> rs.Raster:
+        """表示する部分（印刷の細かさでの真ん中あたり）を、mode の加工をして作る。"""
+        native, full, (x, y, w, h) = self.native, self.full, self.rect
+        if mode == en.SMOOTH:
+            return en.enhance(rs.crop(full, x, y, w, h), mode)
+        nw, nh = native.width, native.height
+        # 元の細かさの写真のうち、表示する部分（＋ぼかしが参照する周り）だけを加工する
+        sx0 = max(0, x * nw // full.width - 8)
+        sy0 = max(0, y * nh // full.height - 8)
+        sx1 = min(nw, (x + w) * nw // full.width + 9)
+        sy1 = min(nh, (y + h) * nh // full.height + 9)
+        part = rs.crop(native, sx0, sy0, sx1 - sx0, sy1 - sy0)
+        part = en.enhance(part, mode, self.levels)
+        return _nearest_view(part, (sx0, sy0), (nw, nh), (full.width, full.height), self.rect)
+
+    def _redraw(self) -> None:
+        mode = self.var_mode.get()
+        self.titles[1].set(en.MODE_NAMES.get(mode, ""))
+        if self.base is None:
+            return
+        nw, nh = self.native.width, self.native.height
+        tw, th = self.full.width, self.full.height
+        if mode == en.SMOOTH:
+            text = f"滑らかには、写真を {tw:,}×{th:,} 画素（300dpi 相当）まで高画質に拡大してから、ギザギザをならします。"
+        elif (nw, nh) == (tw, th):
+            text = f"この写真は印刷の細かさ（{nw:,}×{nh:,} 画素）で加工します。"
+        else:
+            text = (f"元の細かさ（{nw:,}×{nh:,} 画素）で加工し、プリンターが {tw:,}×{th:,} 画素ほどに引き伸ばします。"
+                    "画面の表示は引き伸ばしの目安です（プリンターによって少し違います）。")
+        self.var_status.set(text + "　左は加工なし、右は選んだ加工です。")
+        self.images = []
+        for canvas, image in zip(self.canvases, (self._view(en.NONE), self._view(mode))):
+            photo = tk.PhotoImage(data=bgra_to_ppm(image.data, image.width, image.height), format="PPM")
+            self.images.append(photo)
+            canvas.delete("all")
+            canvas.create_image(self.SIZE // 2, self.SIZE // 2, image=photo)
+
+
+def _nearest_view(part: rs.Raster, origin, native_size, target_size, rect) -> rs.Raster:
+    """元の細かさの画像（の一部 part。左上は origin）を target_size まで「画素を繰り返して」
+    引き伸ばしたときの、rect (x, y, 幅, 高さ) の部分。"""
+    ox, oy = origin
+    nw, nh = native_size
+    tw, th = target_size
+    x, y, w, h = rect
+    columns = [min(part.width - 1, max(0, min(nw - 1, tx * nw // tw) - ox)) * 4 for tx in range(x, x + w)]
+    stride = part.width * 4
+    rows = []
+    for ty in range(y, y + h):
+        sy = min(part.height - 1, max(0, min(nh - 1, ty * nh // th) - oy))
+        line = part.data[sy * stride:(sy + 1) * stride]
+        rows.append(b"".join(line[c:c + 4] for c in columns))
+    return rs.Raster(w, h, b"".join(rows))
+
+
+def render_size(placed: job.Placed, settings: lay.PrintSettings):
+    """印刷のときと同じ、写真を読み込む大きさ（300dpi 相当）。"""
+    dpi = (lay.MAX_PRINT_DPI, lay.MAX_PRINT_DPI)
+    _, _, w, h = lay.to_device(placed.drawn, dpi)
+    return lay.decode_size(placed.photo.size, (w, h), (placed.drawn.w, placed.drawn.h), settings.fit,
+                           placed.rotate, upscale=en.needs_upscale(settings.enhance))
