@@ -89,11 +89,11 @@ def load_for_print(placed: Placed, settings: lay.PrintSettings, dpi, step=None) 
     image = converter.load_fitted(photo.info, size, settings.fit, placed.rotate)
     if settings.enhance == en.NONE:
         return image
-    name = en.MODE_NAMES.get(settings.enhance, "")
+    name = f"{en.MODE_NAMES.get(settings.enhance, '')}・強さ{en.clamp_level(settings.enhance_level)}"
     if step:
         step(0.4, f"「{name}」の加工をしています")
     report = (lambda done, total: step(0.4 + 0.5 * done / total, f"「{name}」の加工をしています")) if step else None
-    return en.enhance(image, settings.enhance, progress=report)
+    return en.enhance(image, settings.enhance, progress=report, strength=settings.enhance_level)
 
 
 class RasterPainter:

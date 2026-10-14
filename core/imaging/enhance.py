@@ -45,8 +45,21 @@ DESCRIPTIONS = {
     SMOOTH: "ギザギザ（ピクセル化した文字）をならしてから、輪郭を軽く整えます。",
 }
 
-# アンシャープマスクの強さ（1/16 単位。16 = 1.0 倍）
-_AMOUNT = {SHARP: 12, CLEAR: 24, STRONG: 44, SMOOTH: 8}
+# 強さ（1〜5。3 がふつう）
+LEVELS = (1, 2, 3, 4, 5)
+DEFAULT_LEVEL = 3
+LEVEL_NAMES = {1: "とても弱く", 2: "弱く", 3: "ふつう", 4: "強めに", 5: "とても強く"}
+
+# アンシャープマスクの強さ（1/16 単位。16 = 1.0 倍）。強さ 1〜5 の順
+_AMOUNTS = {
+    SHARP: (5, 8, 12, 17, 23),
+    CLEAR: (10, 17, 24, 34, 46),
+    STRONG: (18, 31, 44, 62, 84),
+    SMOOTH: (14, 11, 8, 8, 6),  # 滑らかには、強いほど輪郭の戻しを弱くして、よりならす
+}
+_AMOUNT = {mode: amounts[DEFAULT_LEVEL - 1] for mode, amounts in _AMOUNTS.items()}
+# 鮮明で明るさの幅を広げる上限（倍）。強さ 1〜5 の順
+_MAX_GAIN = (1.8, 2.4, 3.0, 3.5, 4.0)
 _PAD = 6  # 画像の端に付け足す画素（ぼかしが端の外を参照するため）
 _W = 16  # レーン 1 つのビット数
 BAND_ROWS = 256
@@ -135,8 +148,21 @@ def _gather(lanes: _Lanes, x: int, offset: int) -> bytes:
     return lanes.clamp(x, offset).to_bytes(lanes.n * 2, "little")[0::2]
 
 
-def _pipeline(mode: str) -> Callable[[_Lanes, int], Tuple[int, int]]:
-    amount = _AMOUNT[mode]
+def clamp_level(level: int) -> int:
+    return min(max(int(level), LEVELS[0]), LEVELS[-1])
+
+
+def amount_for(mode: str, level: int = DEFAULT_LEVEL) -> int:
+    return _AMOUNTS[mode][clamp_level(level) - 1]
+
+
+def max_gain_for(level: int = DEFAULT_LEVEL) -> float:
+    return _MAX_GAIN[clamp_level(level) - 1]
+
+
+def _pipeline(mode: str, level: int = DEFAULT_LEVEL) -> Callable[[_Lanes, int], Tuple[int, int]]:
+    amount = amount_for(mode, level)
+    level = clamp_level(level)
     if mode == SHARP:
         return lambda k, x: (k.unsharp(x, k.blur3(x), amount), 16 * amount)
     if mode in (CLEAR, STRONG):
@@ -148,7 +174,12 @@ def _pipeline(mode: str) -> Callable[[_Lanes, int], Tuple[int, int]]:
         return wide
 
     def smooth(k: _Lanes, x: int):
+        # 強さ 1〜3 はならし 1 回、4 は 2 回、5 は広めのならしを足す
         s = k.blur3(x)
+        if level >= 4:
+            s = k.blur3(s)
+        if level >= 5:
+            s = k.blur5(s)
         return k.unsharp(s, k.blur3(s), amount), 16 * amount
     return smooth
 
@@ -210,15 +241,19 @@ def apply_levels(r: Raster, levels: Levels) -> Raster:
 # ---------------------------------------------------------------- 入口
 
 def enhance(r: Raster, mode: str, levels: Optional[Levels] = None,
-            band_rows: int = BAND_ROWS, progress: Optional[Callable[[int, int], None]] = None) -> Raster:
-    """画像を加工する。levels は「鮮明」の明るさの範囲（省略時はこの画像から測る）。"""
-    if mode not in _AMOUNT or r.width == 0 or r.height == 0:
+            band_rows: int = BAND_ROWS, progress: Optional[Callable[[int, int], None]] = None,
+            strength: int = DEFAULT_LEVEL) -> Raster:
+    """画像を加工する。strength は強さ 1〜5（3 がふつう）。
+
+    levels は「鮮明」の明るさの範囲（省略時はこの画像から、強さに合った上限で測る）。
+    """
+    if mode not in _AMOUNTS or r.width == 0 or r.height == 0:
         return r
     if mode == CLEAR:
-        levels = levels if levels is not None else measure_levels(r)
+        levels = levels if levels is not None else measure_levels(r, max_gain=max_gain_for(strength))
         if levels is not None:
             r = apply_levels(r, levels)
-    run = _pipeline(mode)
+    run = _pipeline(mode, strength)
     w, h = r.width, r.height
     stride = w * 4
     rows = [r.data[y * stride:(y + 1) * stride] for y in range(h)]

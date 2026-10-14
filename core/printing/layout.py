@@ -95,6 +95,7 @@ class PrintSettings:
     gap_mm: float = 4.0
     paper_mm: Tuple[float, float] = A4_MM  # 縦向きの幅・高さ
     enhance: str = "none"  # 文字をくっきりさせる加工（core.imaging.enhance の MODES）
+    enhance_level: int = 3  # 加工の強さ 1〜5（3 がふつう）
 
     def page_size(self) -> Tuple[float, float]:
         w, h = self.paper_mm

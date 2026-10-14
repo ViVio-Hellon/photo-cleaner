@@ -217,6 +217,22 @@ class PageDrawingTest(unittest.TestCase):
         self.assertEqual(parts[0], 0.0)
         self.assertEqual(parts[-1], 0.9)
         self.assertTrue(any("強く" in t for _, t in steps))  # 加工中であることを知らせる
+        self.assertTrue(any("強さ3" in t for _, t in steps))
+
+    def test_strength_reaches_print(self):
+        # ぼやけた縦の境目：強さを上げるほど、境目の暗い側が暗く印刷される
+        row = [60] * 30 + [90, 130, 170] + [200] * 30
+        width = len(row)
+        data = b"".join(bytes((v, v, v, 255)) for _ in range(40) for v in row)
+        photo = self.write("edge.png", png_codec.encode_png(rs.Raster(width, 40, data)))
+        values = []
+        for level in (1, 5):
+            settings = lay.PrintSettings(arrangement="1", page_numbers=False, enhance="strong", enhance_level=level)
+            frame = lay.page_frame(settings)
+            page = job.plan_pages(job.inspect_photos([photo]), settings, frame)[0]
+            image = render.load_for_print(page.placed[0], settings, (50, 50))
+            values.append(image.data[(20 * image.width + 30) * 4])
+        self.assertGreater(values[0], values[1])
 
     def test_cancel_during_photo_is_not_an_error(self):
         from utils.file_utils import Cancelled

@@ -71,6 +71,7 @@ class PrintWindow(tk.Toplevel):
         self.var_page_numbers = tk.BooleanVar(value=True)
         self.var_margin = tk.StringVar(value="10")
         self.var_enhance = tk.StringVar(value=en.NONE)
+        self.var_enhance_level = tk.IntVar(value=en.DEFAULT_LEVEL)
         self.var_enhance_note = tk.StringVar(value=en.DESCRIPTIONS[en.NONE])
         self.var_count = tk.StringVar(value="")
         self.var_summary = tk.StringVar(value=NO_PHOTOS)
@@ -215,16 +216,25 @@ class PrintWindow(tk.Toplevel):
         for i, (key, name) in enumerate(en.MODES):
             ttk.Radiobutton(modes, text=name, value=key, variable=self.var_enhance,
                             command=self._on_enhance_changed).pack(side="left", padx=(0 if i == 0 else 8, 0))
+        self.strength = StrengthControl(mid, self.var_enhance_level)
+        self.strength.grid(row=row, column=0, sticky="w", pady=(4, 0))
+        self.strength.set_enabled(False)
+        # 見本の画面で加工を変えたときも、ここの表示を合わせる
+        self.var_enhance.trace_add("write", lambda *a: self._on_enhance_changed())
+        row += 1
         ttk.Label(mid, textvariable=self.var_enhance_note, style="Sub.TLabel", wraplength=320,
                   justify="left").grid(row=row, column=0, sticky="w", pady=(2, 0))
         row += 1
-        self.btn_sample = ttk.Button(mid, text="見本を見る（印刷の細かさで拡大）", command=self._open_sample)
+        self.btn_sample = ttk.Button(mid, text="見本を見る（効き具合を拡大して確かめる）",
+                                     command=self._open_sample)
         self.btn_sample.grid(row=row, column=0, sticky="w", pady=(4, 0))
         row += 1
-        label("写真の下に入れる文字")
-        ttk.Combobox(mid, textvariable=self.var_caption, values=[name for _, name in lay.CAPTIONS],
-                     state="readonly", width=28).grid(row=row, column=0, sticky="w")
+        line = ttk.Frame(mid)
+        line.grid(row=row, column=0, sticky="w", pady=(10, 0))
         row += 1
+        ttk.Label(line, text="写真の下の文字").pack(side="left")
+        ttk.Combobox(line, textvariable=self.var_caption, values=[name for _, name in lay.CAPTIONS],
+                     state="readonly", width=20).pack(side="left", padx=(6, 0))
         label("タイトル（各ページの上に入れる。空なら入れない）")
         ttk.Entry(mid, textvariable=self.var_title, width=32).grid(row=row, column=0, sticky="w")
         row += 1
@@ -314,12 +324,12 @@ class PrintWindow(tk.Toplevel):
         return lay.PrintSettings(orientation=self.var_orientation.get(), arrangement=arrangement,
                                  fit=self.var_fit.get(), auto_rotate=bool(self.var_rotate.get()), caption=caption,
                                  title=self.var_title.get(), page_numbers=bool(self.var_page_numbers.get()),
-                                 margin_mm=margin, enhance=self.var_enhance.get())
+                                 margin_mm=margin, enhance=self.var_enhance.get(),
+                                 enhance_level=self.var_enhance_level.get())
 
     def _on_enhance_changed(self) -> None:
+        self.strength.set_enabled(self.var_enhance.get() != en.NONE)
         self.var_enhance_note.set(en.DESCRIPTIONS.get(self.var_enhance.get(), ""))
-        if self.var_enhance.get() != en.NONE:
-            self.var_enhance_note.set(self.var_enhance_note.get() + "\n画面のプレビューには出ません。「見本を見る」で確かめられます。")
 
     def _open_sample(self) -> None:
         """選んでいる写真（なければ表示中のページの 1 枚目）で、加工の見本を出す。"""
@@ -336,7 +346,7 @@ class PrintWindow(tk.Toplevel):
         if not placed.photo.ok:
             messagebox.showinfo(APP_NAME, "この写真は読み込めません。別の写真を選んでください。", parent=self)
             return
-        EnhanceSampleWindow(self, placed, self.settings(), self.var_enhance)
+        EnhanceSampleWindow(self, placed, self.settings(), self.var_enhance, self.var_enhance_level)
 
     def _schedule_refresh(self, keep_cache: bool = True) -> None:
         if self._refresh_job is not None:
@@ -719,6 +729,8 @@ class PrintWindow(tk.Toplevel):
         settings = self.settings()
         pages = last - first + 1
         enhance = en.MODE_NAMES.get(settings.enhance, "")
+        if settings.enhance != en.NONE:
+            enhance += f"（強さ {settings.enhance_level}／5・{en.LEVEL_NAMES[settings.enhance_level]}）"
         message = (f"「{printer.name}」で印刷します。\n\n"
                    f"ページ：{first}〜{last}ページ（{pages}ページ）\n部数：{copies}部\n"
                    f"用紙：A4 {'横' if settings.orientation == lay.LANDSCAPE else '縦'}\n加工：{enhance}")
@@ -920,12 +932,15 @@ class EnhanceSampleWindow(tk.Toplevel):
 
     SIZE = 420
 
-    def __init__(self, parent: tk.Misc, placed: job.Placed, settings: lay.PrintSettings, var_mode: tk.StringVar):
+    def __init__(self, parent: tk.Misc, placed: job.Placed, settings: lay.PrintSettings, var_mode: tk.StringVar,
+                 var_level: tk.IntVar):
         super().__init__(parent)
         self.title(f"加工の見本 - {placed.photo.path.name}")
         self.geometry("920x700")
         self.transient(parent)
         self.var_mode = var_mode
+        self.var_level = var_level
+        self.levels_by_strength = {}  # 鮮明の明るさの範囲（強さごとに測る）
         self.base: Optional[rs.Raster] = None  # 印刷の大きさまで拡大した写真の、真ん中の部分
         self.native: Optional[rs.Raster] = None  # 元の細かさ（印刷で 300dpi を超えない）
         self.full: Optional[rs.Raster] = None  # 印刷の細かさまで拡大したもの（滑らかに用）
@@ -945,6 +960,8 @@ class EnhanceSampleWindow(tk.Toplevel):
         for key, name in en.MODES:
             ttk.Radiobutton(modes, text=name, value=key, variable=var_mode, command=self._redraw).pack(
                 side="left", padx=(0, 8))
+        self.strength = StrengthControl(modes, var_level, on_change=self._redraw)
+        self.strength.pack(side="left", padx=(16, 0))
         self.titles = [tk.StringVar(value="加工なし（目安）"), tk.StringVar(value=en.MODE_NAMES.get(var_mode.get(), ""))]
         self.canvases = []
         for col in range(2):
@@ -976,7 +993,7 @@ class EnhanceSampleWindow(tk.Toplevel):
             side = self.SIZE
             w, h = min(side, full.width), min(side, full.height)
             rect = ((full.width - w) // 2, (full.height - h) // 2, w, h)
-            self.events.put(("loaded", native, full, en.measure_levels(native), rect))
+            self.events.put(("loaded", native, full, None, rect))
         except Exception as exc:
             self.events.put(("failed", str(exc)))
 
@@ -1008,7 +1025,7 @@ class EnhanceSampleWindow(tk.Toplevel):
         """表示する部分（印刷の細かさでの真ん中あたり）を、mode の加工をして作る。"""
         native, full, (x, y, w, h) = self.native, self.full, self.rect
         if mode == en.SMOOTH:
-            return en.enhance(rs.crop(full, x, y, w, h), mode)
+            return en.enhance(rs.crop(full, x, y, w, h), mode, strength=self.var_level.get())
         nw, nh = native.width, native.height
         # 元の細かさの写真のうち、表示する部分（＋ぼかしが参照する周り）だけを加工する
         sx0 = max(0, x * nw // full.width - 8)
@@ -1016,12 +1033,22 @@ class EnhanceSampleWindow(tk.Toplevel):
         sx1 = min(nw, (x + w) * nw // full.width + 9)
         sy1 = min(nh, (y + h) * nh // full.height + 9)
         part = rs.crop(native, sx0, sy0, sx1 - sx0, sy1 - sy0)
-        part = en.enhance(part, mode, self.levels)
+        level = self.var_level.get()
+        levels = None
+        if mode == en.CLEAR:
+            if level not in self.levels_by_strength:  # 写真全体から測る（表示する部分だけで測らない）
+                self.levels_by_strength[level] = en.measure_levels(native, max_gain=en.max_gain_for(level))
+            levels = self.levels_by_strength[level]
+        part = en.enhance(part, mode, levels, strength=level)
         return _nearest_view(part, (sx0, sy0), (nw, nh), (full.width, full.height), self.rect)
 
     def _redraw(self) -> None:
         mode = self.var_mode.get()
-        self.titles[1].set(en.MODE_NAMES.get(mode, ""))
+        self.strength.set_enabled(mode != en.NONE)
+        title = en.MODE_NAMES.get(mode, "")
+        if mode != en.NONE:
+            title += f"（強さ {self.var_level.get()}／5）"
+        self.titles[1].set(title)
         if self.base is None:
             return
         nw, nh = self.native.width, self.native.height
@@ -1065,3 +1092,55 @@ def render_size(placed: job.Placed, settings: lay.PrintSettings):
     _, _, w, h = lay.to_device(placed.drawn, dpi)
     return lay.decode_size(placed.photo.size, (w, h), (placed.drawn.w, placed.drawn.h), settings.fit,
                            placed.rotate, upscale=en.needs_upscale(settings.enhance))
+
+
+class StrengthControl(ttk.Frame):
+    """加工の強さ（1〜5）を「－」「＋」で選ぶ部品。■■■□□ と言葉で今の強さを見せる。"""
+
+    def __init__(self, parent: tk.Misc, variable: tk.IntVar, on_change=None):
+        super().__init__(parent)
+        self.variable = variable
+        self.on_change = on_change
+        self.var_text = tk.StringVar()
+        ttk.Label(self, text="強さ").pack(side="left")
+        self.btn_down = ttk.Button(self, text="－", width=3, command=lambda: self._step(-1))
+        self.btn_down.pack(side="left", padx=(6, 0))
+        self.label = ttk.Label(self, textvariable=self.var_text, width=19, anchor="w")
+        self.label.pack(side="left", padx=(4, 0))
+        self.btn_up = ttk.Button(self, text="＋", width=3, command=lambda: self._step(1))
+        self.btn_up.pack(side="left", padx=(4, 0))
+        self.enabled = True
+        self._trace = variable.trace_add("write", lambda *a: self._show())
+        self.bind("<Destroy>", lambda e: self._untrace() if e.widget is self else None)
+        self._show()
+
+    def _untrace(self) -> None:
+        try:
+            self.variable.trace_remove("write", self._trace)
+        except tk.TclError:
+            pass
+
+    def _step(self, delta: int) -> None:
+        level = en.clamp_level(self.variable.get() + delta)
+        if level != self.variable.get():
+            self.variable.set(level)
+            if self.on_change:
+                self.on_change()
+
+    def _show(self) -> None:
+        try:
+            level = en.clamp_level(self.variable.get())
+        except tk.TclError:
+            return
+        self.var_text.set(f"{'■' * level}{'□' * (5 - level)} {level} {en.LEVEL_NAMES[level]}")
+        self._update_buttons()
+
+    def set_enabled(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.label.configure(state="normal" if enabled else "disabled")
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        level = en.clamp_level(self.variable.get())
+        self.btn_down.configure(state="normal" if self.enabled and level > en.LEVELS[0] else "disabled")
+        self.btn_up.configure(state="normal" if self.enabled and level < en.LEVELS[-1] else "disabled")

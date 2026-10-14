@@ -52,14 +52,14 @@ def crop(p, n=en._PAD):
     return [row[n:-n] for row in p[n:-n]]
 
 
-def reference(r, mode):
+def reference(r, mode, level=3):
     out = []
     for index, p in enumerate(planes(r)):
         if index == 3:
             out.append(p)
             continue
         p = padded(p)
-        amount = en._AMOUNT[mode]
+        amount = en.amount_for(mode, level)
         if mode == en.SHARP:
             result = unsharp(p, blur(p, (1, 2, 1), 2), amount)
         elif mode in (en.STRONG, en.CLEAR):
@@ -67,6 +67,10 @@ def reference(r, mode):
             result = unsharp(s, blur(blur(s, (1, 4, 6, 4, 1), 4), (1, 4, 6, 4, 1), 4), amount)
         else:
             s = blur(p, (1, 2, 1), 2)
+            if level >= 4:
+                s = blur(s, (1, 2, 1), 2)
+            if level >= 5:
+                s = blur(s, (1, 4, 6, 4, 1), 4)
             result = unsharp(s, blur(s, (1, 2, 1), 2), amount)
         out.append(crop(result))
     data = bytearray()
@@ -82,6 +86,40 @@ class EnhanceTest(unittest.TestCase):
         for mode in (en.SHARP, en.STRONG, en.SMOOTH):
             with self.subTest(mode=mode):
                 self.assertEqual(en.enhance(image, mode).data, reference(image, mode))
+
+    def test_every_strength_matches(self):
+        image = make(15, 11, seed=7)
+        for mode in (en.SHARP, en.STRONG, en.SMOOTH):
+            for level in en.LEVELS:
+                with self.subTest(mode=mode, level=level):
+                    self.assertEqual(en.enhance(image, mode, strength=level).data, reference(image, mode, level))
+
+    def test_stronger_means_more(self):
+        # ぼやけた輪郭：強さを上げるほど、暗い側はより暗く・明るい側はより明るくなる
+        row = [60] * 10 + [90, 130, 170] + [200] * 10
+        image = Raster(len(row), 6, b"".join(bytes((v, v, v, 255)) for _ in range(6) for v in row))
+        for mode in (en.SHARP, en.STRONG):
+            dark = [en.enhance(image, mode, strength=lv).data[(2 * len(row) + 10) * 4] for lv in en.LEVELS]
+            with self.subTest(mode=mode):
+                self.assertEqual(dark, sorted(dark, reverse=True))
+                self.assertGreater(dark[0], dark[-1])
+        # 滑らかには、強さを上げるほど細かなでこぼこ（ギザギザ・ざらつき）がならされる
+        noisy = make(24, 24, seed=3)
+
+        def roughness(r):
+            return sum(abs(r.data[i] - r.data[i + 4]) for i in range(0, len(r.data) - 4, 4))
+        rough = [roughness(en.enhance(noisy, en.SMOOTH, strength=lv)) for lv in en.LEVELS]
+        self.assertEqual(rough, sorted(rough, reverse=True))
+        self.assertLess(rough[-1], rough[0] / 2)
+
+    def test_levels_follow_strength(self):
+        self.assertEqual([en.max_gain_for(lv) for lv in en.LEVELS], sorted(en.max_gain_for(lv) for lv in en.LEVELS))
+        self.assertEqual(en.clamp_level(0), 1)
+        self.assertEqual(en.clamp_level(9), 5)
+        nearly_flat = Raster(10, 1, b"".join(bytes((v, v, v, 255)) for v in range(120, 130)))
+        weak = en.measure_levels(nearly_flat, max_gain=en.max_gain_for(1))[0]
+        strong = en.measure_levels(nearly_flat, max_gain=en.max_gain_for(5))[0]
+        self.assertGreater(weak[1] - weak[0], strong[1] - strong[0])  # 強いほど幅を大きく広げる
 
     def test_clear_is_levels_then_sharpen(self):
         image = make(19, 13, seed=4)
