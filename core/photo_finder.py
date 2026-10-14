@@ -111,11 +111,13 @@ def _skip_dir(entry: os.DirEntry) -> bool:
 
 
 def find_photo_folders(root: Path, cancel: Optional[threading.Event] = None,
-                       progress: Optional[Callable[[int, int, str], None]] = None,
+                       progress: Optional[Callable[[int, int, str, float], None]] = None,
                        on_found: Optional[Callable[[PhotoFolder], None]] = None) -> FinderResult:
     """root の中で写真のあるフォルダを探す。見つかるたびに on_found を呼ぶ（画面に順に出すため）。
 
-    progress(調べたフォルダ数, 見つかった写真の枚数, いま調べているフォルダ)
+    progress(調べたフォルダ数, 見つかった写真の枚数, いま調べているフォルダ, 進み具合の目安 0〜1)
+    進み具合の目安は、1 段目・2 段目のフォルダのうち何番目まで来たかから見積もる
+    （フォルダの数は調べ終わるまで分からないため。中の量の違いで速さは変わる）。
     中止されたときも、それまでに見つかった分を返す（cancelled=True）。
     """
     root = Path(root)
@@ -123,16 +125,18 @@ def find_photo_folders(root: Path, cancel: Optional[threading.Event] = None,
     result = FinderResult(root)
     photos = 0
     last_report = 0.0
-    stack = [(root, 0)]
+    # 進み具合の目安：(1 段目の何番目, 1 段目の数, 2 段目の何番目, 2 段目の数)
+    stack = [(root, 0, (0, 1, 0, 1))]
     try:
         while stack:
             check_cancel(cancel)
-            folder, depth = stack.pop()
+            folder, depth, pos = stack.pop()
             result.scanned_dirs += 1
             now = time.monotonic()
             if progress and now - last_report > 0.2:
                 last_report = now
-                progress(result.scanned_dirs, photos, str(folder))
+                k, top, j, second = pos
+                progress(result.scanned_dirs, photos, str(folder), min(0.99, (k + j / second) / top))
             try:
                 with os.scandir(folder) as it:
                     entries = list(it)
@@ -175,8 +179,15 @@ def find_photo_folders(root: Path, cancel: Optional[threading.Event] = None,
                 if on_found:
                     on_found(found)
             # 名前順に調べる（stack は後ろから取り出すので逆順に積む）
-            subfolders.sort(key=lambda p: natural_key(p.name), reverse=True)
-            stack.extend((sub, depth + 1) for sub in subfolders)
+            subfolders.sort(key=lambda p: natural_key(p.name))
+            n = len(subfolders)
+            if depth == 0:
+                children = [(sub, (i, max(1, n), 0, 1)) for i, sub in enumerate(subfolders)]
+            elif depth == 1:
+                children = [(sub, (pos[0], pos[1], i, max(1, n))) for i, sub in enumerate(subfolders)]
+            else:
+                children = [(sub, pos) for sub in subfolders]
+            stack.extend((sub, depth + 1, p) for sub, p in reversed(children))
     except Cancelled:
         result.cancelled = True
     result.folders = sort_folders(result.folders)

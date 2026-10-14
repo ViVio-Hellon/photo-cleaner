@@ -204,6 +204,34 @@ class PageDrawingTest(unittest.TestCase):
                     self.assertEqual(decoded, (40, 30))  # 元の細かさで加工し、拡大はプリンターに任せる
                 self.assertEqual(pixel_at(painter.raster(), x + w // 2, y + h // 2), (90, 90, 90))
 
+    def test_steps_within_one_photo(self):
+        photo = self.write("p.png", solid_png(60, 40, (10, 200, 10)))
+        settings = lay.PrintSettings(arrangement="1", page_numbers=False, enhance="strong")
+        frame = lay.page_frame(settings)
+        page = job.plan_pages(job.inspect_photos([photo]), settings, frame)[0]
+        steps = []
+        render.draw_page(render.RasterPainter(frame.size, dpi=30), page, frame, settings,
+                         on_step=lambda placed, part, text: steps.append((part, text)))
+        parts = [p for p, _ in steps]
+        self.assertEqual(parts, sorted(parts))  # 戻らない
+        self.assertEqual(parts[0], 0.0)
+        self.assertEqual(parts[-1], 0.9)
+        self.assertTrue(any("強く" in t for _, t in steps))  # 加工中であることを知らせる
+
+    def test_cancel_during_photo_is_not_an_error(self):
+        from utils.file_utils import Cancelled
+
+        photo = self.write("p.png", solid_png(60, 40, (10, 200, 10)))
+        settings = lay.PrintSettings(arrangement="1", page_numbers=False, enhance="sharp")
+        frame = lay.page_frame(settings)
+        page = job.plan_pages(job.inspect_photos([photo]), settings, frame)[0]
+
+        def stop(placed, part, text):
+            if part > 0:
+                raise Cancelled()
+        with self.assertRaises(Cancelled):  # 「読み込めません」として記録しない
+            render.draw_page(render.RasterPainter(frame.size, dpi=30), page, frame, settings, on_step=stop)
+
     def test_page_numbers_across_pages(self):
         paths = [self.write(f"{i}.png", solid_png(40, 30, (i * 20, 0, 0))) for i in range(5)]
         settings = lay.PrintSettings(arrangement="2")

@@ -129,6 +129,25 @@ class ConvertManyTest(BatchTestBase):
         self.assertEqual(result.results[0].output, self.root / "a.gif")
         self.assertIsNone(result.report_path)  # 1 枚のときは CSV を作らない
 
+    def test_progress_moves_within_each_image(self):
+        items = batch.collect_images([self.png("a.png", 64, 48), self.png("b.png", 64, 48)]).items
+        seen = []
+        batch.convert_many(items, "webp", output_dir=Path(self.tmp.name) / "out",
+                           progress=lambda stage, current, total, text: seen.append(current))
+        self.assertEqual(seen, sorted(seen))  # 戻らない
+        self.assertTrue(any(0 < c < 1 for c in seen))  # 1 枚目の途中も知らせる
+        self.assertTrue(any(1 < c < 2 for c in seen))
+
+    def test_collect_reports_folders(self):
+        self.png("a/1.png")
+        self.png("b/2.png")
+        messages = []
+        from unittest import mock
+        with mock.patch.object(batch.time, "monotonic", side_effect=[float(i) for i in range(100)]):
+            batch.collect_images([self.root], progress=lambda stage, current, total, text: messages.append(text))
+        self.assertTrue(messages)
+        self.assertIn("フォルダを調べました", messages[-1])
+
     def test_cancel_keeps_finished_files(self):
         items = batch.collect_images([self.png("a.png"), self.png("b.png")]).items
         stop = threading.Event()

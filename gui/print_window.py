@@ -21,7 +21,8 @@ from typing import Dict, List, Optional
 from config import APP_NAME
 from core.imaging import batch, converter, enhance as en, raster as rs
 from core.printing import job, layout as lay, win_printer
-from gui.progress import ProgressTracker, format_duration, make_stages
+from gui.progress import format_duration, make_stages
+from gui.progress_panel import ProgressPanel
 from gui.thumbnail import bgra_to_ppm
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import Cancelled, describe_error, open_file, open_in_explorer
@@ -54,7 +55,6 @@ class PrintWindow(tk.Toplevel):
         self.worker_kind = ""
         self.cancel_event = threading.Event()
         self.pending: List[List[Path]] = []  # 追加中に、さらに追加されたもの
-        self.tracker: Optional[ProgressTracker] = None
         self.preview_cache: Dict[tuple, Optional[bytes]] = {}
         self.preview_images: List[tk.PhotoImage] = []
         self.preview_generation = 0
@@ -76,8 +76,9 @@ class PrintWindow(tk.Toplevel):
         self.var_summary = tk.StringVar(value=NO_PHOTOS)
         self.var_page = tk.StringVar(value="")
         self.var_status = tk.StringVar(value="")
-        self.var_percent = tk.StringVar(value="")
-        self.var_time = tk.StringVar(value="")
+        self.var_preview = tk.StringVar(value="")
+        self.preview_total = 0  # 表示中のページで、作っているプレビューの数
+        self.preview_done = 0
 
         self._build()
         self.drop_target = FileDropTarget(self, lambda paths: self.events.put(("drop", paths)))
@@ -181,7 +182,7 @@ class PrintWindow(tk.Toplevel):
         for i, arrangement in enumerate(sizes):
             ttk.Radiobutton(counts, text=arrangement.label.split("の大きさ")[0], value=arrangement.key,
                             variable=self.var_arrangement).grid(row=2, column=i, sticky="w", pady=(4, 0))
-        ttk.Label(mid, text="L判・2L判・名刺は、その大きさで入るだけ並べます\n（89×127mm・127×178mm・55×91mm）",
+        ttk.Label(mid, text="L判・2L判・名刺は、その大きさで並べます\n（89×127mm・127×178mm・55×91mm）",
                   style="Sub.TLabel", wraplength=320, justify="left").grid(row=row, column=0, sticky="w")
         row += 1
         label("写真の合わせ方")
@@ -225,10 +226,6 @@ class PrintWindow(tk.Toplevel):
         ttk.Combobox(line, textvariable=self.var_margin, values=MARGINS, state="readonly", width=4).pack(
             side="left", padx=(6, 0))
         ttk.Label(line, text="mm").pack(side="left", padx=(4, 0))
-        ttk.Label(mid, text="写真ファイルは読むだけで、書き換えません。\n"
-                            "PDFにしたいときは、プリンターの画面で\n「Microsoft Print to PDF」を選んでください。",
-                  style="Sub.TLabel", justify="left").grid(row=row, column=0, sticky="w",
-                                                                          pady=(16, 0))
 
         # 3. プレビュー
         right = ttk.LabelFrame(outer, text=" 3. プレビュー ", padding=PAD)
@@ -242,6 +239,9 @@ class PrintWindow(tk.Toplevel):
         self.btn_prev.pack(side="left")
         ttk.Label(nav, textvariable=self.var_page, width=14, anchor="center").pack(side="left", padx=8)
         self.btn_next.pack(side="left")
+        # プレビューを作っている間の進み具合
+        self.preview_bar = ttk.Progressbar(nav, mode="determinate", length=110)
+        self.preview_label = ttk.Label(nav, textvariable=self.var_preview, style="Sub.TLabel")
         self.canvas = tk.Canvas(right, width=PREVIEW_W, height=PREVIEW_H, background="#c8c8c8",
                                 highlightthickness=0)
         self.canvas.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
@@ -253,14 +253,13 @@ class PrintWindow(tk.Toplevel):
         bottom.columnconfigure(0, weight=1)
         ttk.Label(bottom, textvariable=self.var_summary, style="Value.TLabel").grid(row=0, column=0, columnspan=2,
                                                                                    sticky="w")
-        self.progress = ttk.Progressbar(bottom, mode="determinate", maximum=1000)
-        self.progress.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        ttk.Label(bottom, textvariable=self.var_percent, width=5, anchor="e").grid(row=1, column=1, padx=(6, 0))
-        ttk.Label(bottom, textvariable=self.var_status, wraplength=1150, justify="left").grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Label(bottom, textvariable=self.var_time, style="Sub.TLabel").grid(row=3, column=0, sticky="w")
+        self.panel = ProgressPanel(bottom, status_var=self.var_status, wraplength=1150)
+        self.panel.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Label(bottom, text="写真ファイルは読むだけで、書き換えません。PDFにしたいときは、"
+                               "プリンターの画面で「Microsoft Print to PDF」を選んでください。",
+                  style="Sub.TLabel").grid(row=4, column=0, sticky="sw", pady=(PAD, 0))
         actions = ttk.Frame(bottom)
-        actions.grid(row=4, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
+        actions.grid(row=5, column=0, columnspan=2, sticky="e", pady=(4, 0))
         self.btn_issues = ttk.Button(actions, text="追加できなかった写真・エラー", command=self._show_issues)
         self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel)
         self.btn_print = ttk.Button(actions, text="印刷…", style="Start.TButton", command=self._print)
@@ -368,10 +367,10 @@ class PrintWindow(tk.Toplevel):
         logger.info("印刷する写真を追加（%s）: %d 件", how, len(paths),
                     extra={"event": {"type": "print_sources", "how": how, "paths": [str(p) for p in paths]}})
         known = {str(p.path) for p in self.photos}
-        self.var_status.set("写真を調べています…")
+        self.panel.begin(None, "写真を探しています…")
 
         def work(cancel, progress):
-            found = batch.collect_images(paths, True, cancel)
+            found = batch.collect_images(paths, True, cancel, progress)
             new = [item.path for item in found.items if str(item.path) not in known]
             photos = job.inspect_photos(new, cancel, lambda i, n, name: progress("inspect", i, n, name))
             return found.issues, photos
@@ -387,7 +386,7 @@ class PrintWindow(tk.Toplevel):
             text += f"（うち {bad:,}枚は読めないため「読み込めません」と印刷されます。外すこともできます）"
         if issues:
             text += f"／追加できなかったもの {len(issues):,}件"
-        self.var_status.set(text)
+        self.panel.end(text)
         self._refresh_list()
         self._refresh()
         if self.pending:
@@ -490,6 +489,8 @@ class PrintWindow(tk.Toplevel):
         canvas.delete("all")
         self.preview_images = []
         self.preview_generation += 1
+        self.preview_total, self.preview_done = 0, 0
+        self._show_preview_progress()
         cw = max(100, canvas.winfo_width() if canvas.winfo_width() > 1 else PREVIEW_W)
         ch = max(100, canvas.winfo_height() if canvas.winfo_height() > 1 else PREVIEW_H)
         settings = self.settings()
@@ -512,6 +513,7 @@ class PrintWindow(tk.Toplevel):
         page = self.pages[self.page_index]
         self.var_page.set(f"{page.number} / {page.total} ページ")
         frame = lay.page_frame(settings)
+        self.preview_total, self.preview_done = 0, 0
 
         def box(r: lay.Rect):
             return ox + r.x * scale, oy + r.y * scale, ox + r.right * scale, oy + r.bottom * scale
@@ -539,6 +541,7 @@ class PrintWindow(tk.Toplevel):
                 else:
                     self.preview_requests.put((self.preview_generation, key, placed.photo.info, tag, (x0, y0),
                                                placed.slot.photo))
+                    self.preview_total += 1
             if placed.caption and placed.slot.caption is not None:
                 cx0, cy0, cx1, cy1 = box(placed.slot.caption)
                 font = self._font(small)
@@ -547,6 +550,19 @@ class PrintWindow(tk.Toplevel):
         if frame.footer is not None:
             x0, y0, x1, y1 = box(frame.footer)
             canvas.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=page.footer_text(), font=self._font(small))
+        self._show_preview_progress()
+
+    def _show_preview_progress(self) -> None:
+        """プレビューを作っている間だけ、ページ送りの横に小さなバーと枚数を出す。"""
+        if self.preview_total and self.preview_done < self.preview_total:
+            self.preview_bar.configure(maximum=self.preview_total, value=self.preview_done)
+            self.var_preview.set(f"プレビューを作っています {self.preview_done}／{self.preview_total}枚")
+            if not self.preview_bar.winfo_ismapped():
+                self.preview_bar.pack(side="left", padx=(16, 0))
+                self.preview_label.pack(side="left", padx=(6, 0))
+        else:
+            self.preview_bar.pack_forget()
+            self.preview_label.pack_forget()
 
     def _font(self, size: int) -> tkfont.Font:
         if size not in self.fonts:
@@ -613,17 +629,13 @@ class PrintWindow(tk.Toplevel):
             self.var_status.set("印刷を取りやめました。")
             return
         photos = list(self.photos)
-        self.tracker = ProgressTracker(make_stages([("print", "印刷", 1)]))
-        self.progress.configure(value=0)
-        self.var_percent.set("0%")
-        self.var_status.set(f"「{choice.device}」へ送っています…")
+        self.panel.begin(make_stages([("print", "印刷", 1)]), f"「{choice.device}」へ送っています…")
         self._run("print", lambda cancel, progress: win_printer.print_photos(
             choice, photos, settings, cancel, lambda i, n, text: progress("print", i, n, text)))
 
     def _on_printed(self, outcome: win_printer.PrintOutcome) -> None:
-        self.progress.configure(value=1000 if not outcome.cancelled else self.progress["value"])
-        self.var_percent.set("100%" if not outcome.cancelled else self.var_percent.get())
-        self.var_time.set(f"かかった時間 {format_duration(outcome.seconds)}")
+        self.panel.end(completed=not outcome.cancelled)
+        self.panel.var_time.set(f"かかった時間 {format_duration(outcome.seconds)}")
         head = "印刷を中止しました" if outcome.cancelled else "プリンターへ送りました"
         text = f"{head}：「{outcome.device}」 {outcome.pages:,}ページ・写真 {outcome.photos:,}枚"
         if outcome.issues:
@@ -674,19 +686,25 @@ class PrintWindow(tk.Toplevel):
                 kind = event[0]
                 if kind == "progress":
                     _, stage, current, total, message = event
-                    if stage == "print" and self.tracker is not None:
-                        fraction = self.tracker.update("print", current, total)
-                        self.progress.configure(value=round(fraction * 1000))
-                        self.var_percent.set(f"{int(fraction * 100)}%")
-                        self.var_status.set(f"印刷しています：{message}")
+                    if self.cancel_event.is_set():
+                        continue  # 「中止しています」を表示したままにする
+                    if stage == "print":
+                        self.panel.update("print", current, total, f"印刷しています：{message}")
+                    elif stage == "inspect":
+                        if self.panel.pulsing:  # 探し終わり、何枚を調べるか分かった
+                            self.panel.switch_to_counting(make_stages([("inspect", "写真を調べる", 1)]))
+                        self.panel.update("inspect", current, total,
+                                          f"写真を調べています：{message}（{current + 1:,}／{total:,}枚）")
                     else:
-                        self.var_status.set(f"写真を調べています：{message}（{current + 1:,}／{total:,}）")
+                        self.panel.update(stage, current, total, message)
                 elif kind == "preview":
                     _, generation, key, tag, origin, slot_rect, ppm = event
                     if len(self.preview_cache) > CACHE_LIMIT:
                         self.preview_cache.clear()
                     self.preview_cache[key] = ppm
                     if generation == self.preview_generation:
+                        self.preview_done += 1
+                        self._show_preview_progress()
                         ox, oy, scale = self.preview_origin
 
                         def box(r: lay.Rect):
@@ -701,14 +719,14 @@ class PrintWindow(tk.Toplevel):
                     self._update_buttons()
                 elif kind == "cancelled":
                     self.worker = None
-                    self.var_status.set("中止しました。")
+                    self.panel.end("中止しました。", completed=False)
                     self.pending = []
                     self._update_buttons()
                 elif kind == "failed":
                     self.worker = None
                     issue = event[2]
                     self.issues.append(issue)
-                    self.var_status.set(f"止まりました：[{issue.code}] {issue.message}")
+                    self.panel.end(f"止まりました：[{issue.code}] {issue.message}", completed=False)
                     self._update_buttons()
                     messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n実行ID：{issue.run_id}",
                                          parent=self)
@@ -720,8 +738,6 @@ class PrintWindow(tk.Toplevel):
             pass
         except tk.TclError:
             return
-        if self._busy() and self.tracker is not None and self.worker_kind == "print":
-            self.var_time.set(self.tracker.time_text())
         try:
             self.after(100, self._poll)
         except tk.TclError:
@@ -800,7 +816,7 @@ class EnhanceSampleWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, placed: job.Placed, settings: lay.PrintSettings, var_mode: tk.StringVar):
         super().__init__(parent)
         self.title(f"加工の見本 - {placed.photo.path.name}")
-        self.geometry("920x620")
+        self.geometry("920x700")
         self.transient(parent)
         self.var_mode = var_mode
         self.base: Optional[rs.Raster] = None  # 印刷の大きさまで拡大した写真の、真ん中の部分
@@ -810,7 +826,7 @@ class EnhanceSampleWindow(tk.Toplevel):
         self.levels = None
         self.images: List[tk.PhotoImage] = []
         self.events: "queue.Queue[tuple]" = queue.Queue()
-        self.var_status = tk.StringVar(value="印刷と同じ細かさで読み込んでいます…")
+        self.var_status = tk.StringVar(value="")
 
         outer = ttk.Frame(self, padding=PAD)
         outer.pack(fill="both", expand=True)
@@ -822,7 +838,7 @@ class EnhanceSampleWindow(tk.Toplevel):
         for key, name in en.MODES:
             ttk.Radiobutton(modes, text=name, value=key, variable=var_mode, command=self._redraw).pack(
                 side="left", padx=(0, 8))
-        self.titles = [tk.StringVar(value="加工なし（目安）"), tk.StringVar(value="")]
+        self.titles = [tk.StringVar(value="加工なし（目安）"), tk.StringVar(value=en.MODE_NAMES.get(var_mode.get(), ""))]
         self.canvases = []
         for col in range(2):
             ttk.Label(outer, textvariable=self.titles[col], style="Value.TLabel").grid(row=2, column=col, sticky="w")
@@ -831,7 +847,10 @@ class EnhanceSampleWindow(tk.Toplevel):
             self.canvases.append(canvas)
         ttk.Label(outer, textvariable=self.var_status, style="Sub.TLabel", wraplength=860, justify="left").grid(
             row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(outer, text="閉じる", command=self.destroy).grid(row=5, column=1, sticky="e", pady=(8, 0))
+        self.panel = ProgressPanel(outer, wraplength=860)
+        self.panel.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.panel.begin(None, "元の細かさで読み込んでいます（1／2）")
+        ttk.Button(outer, text="閉じる", command=self.destroy).grid(row=7, column=1, sticky="e", pady=(8, 0))
 
         threading.Thread(target=self._load, args=(placed, settings), daemon=True,
                          name="photo-cleaner-enhance-sample").start()
@@ -843,6 +862,7 @@ class EnhanceSampleWindow(tk.Toplevel):
             # 加工なし・輪郭を強める加工は「元の細かさ」で、滑らかには「印刷の細かさ」で読み込む
             native = converter.load_fitted(info, render_size(placed, replace(settings, enhance=en.NONE)),
                                            settings.fit, placed.rotate)
+            self.events.put(("step", "印刷の細かさまで拡大して読み込んでいます（2／2）"))
             target = render_size(placed, replace(settings, enhance=en.SMOOTH))
             full = native if (native.width, native.height) == tuple(target) else \
                 converter.load_fitted(info, target, settings.fit, placed.rotate)
@@ -864,9 +884,15 @@ class EnhanceSampleWindow(tk.Toplevel):
             return
         except tk.TclError:
             return
-        if event[0] == "failed":
-            self.var_status.set(f"見本を作れませんでした：{event[1]}")
+        if event[0] == "step":
+            self.panel.update("work", 0, 0, event[1])
+            self.after(100, self._poll)
             return
+        if event[0] == "failed":
+            self.panel.end(f"見本を作れませんでした：{event[1]}", completed=False)
+            return
+        self.panel.end("読み込み終わりました。")
+        self.panel.grid_remove()
         _, self.native, self.full, self.levels, self.rect = event
         self.base = self.full
         self._redraw()

@@ -69,6 +69,15 @@ def collect_images(sources: Iterable[Path], recursive: bool = True,
     """ファイル・フォルダから、変換できる画像を集める（同じファイルは 1 回だけ）。"""
     result = Collection()
     seen = set()
+    scanned = [0]
+    last = [0.0]
+
+    def report(where: str) -> None:
+        now = time.monotonic()
+        if progress and now - last[0] > 0.2:
+            last[0] = now
+            progress("collect", len(result.items), 0,
+                     f"画像を探しています… {len(result.items):,}枚（{scanned[0]:,}フォルダを調べました）\n{where}")
 
     def add(path: Path, root: Path, explicit: bool) -> None:
         key = os.path.normcase(os.path.abspath(str(path)))
@@ -99,11 +108,12 @@ def collect_images(sources: Iterable[Path], recursive: bool = True,
                 WARNING, W_NOT_AN_IMAGE))
             return
         result.items.append(ImageItem(path, root, fmt))
-        if progress and len(result.items) % 50 == 0:
-            progress("collect", 0, 0, f"画像を探しています… {len(result.items):,}枚")
+        report(str(path.parent))
 
     def walk(folder: Path, root: Path) -> None:
         check_cancel(cancel)
+        scanned[0] += 1
+        report(str(folder))
         try:
             with os.scandir(folder) as it:
                 entries = sorted(it, key=lambda e: natural_key(e.name))
@@ -192,9 +202,16 @@ def convert_many(items: List[ImageItem], target: str, quality: int = 90, size_ru
     result = BatchResult(total=len(items), output_dir=output_dir)
     try:
         for i, item in enumerate(items):
+            head = f"{item.path.name}（{i + 1:,}／{len(items):,}枚）"
             if progress:
-                progress("convert", i, len(items), f"{item.path.name}（{i + 1:,}／{len(items):,}枚）")
+                progress("convert", i, len(items), head)
             check_cancel(cancel)
+
+            def step(stage: str, done: int, total: int, text: str, i=i, head=head) -> None:
+                # 1 枚の中の進み具合：読み込みまでを 3 割、書き出しを 7 割とみなす
+                part = 0.05 if stage == "decode" else 0.3 + 0.7 * (done / total if total else 0.0)
+                if progress:
+                    progress("convert", i + min(part, 0.99), len(items), f"{head}：{text}")
             note_activity(f"変換: {item.path}")
             try:
                 resize = None
@@ -204,7 +221,7 @@ def convert_many(items: List[ImageItem], target: str, quality: int = 90, size_ru
                     resize = converter.ResizeSpec(w, h, size_rule.fit)
                 folder = output_dir / item.relative_folder() if output_dir else None
                 result.results.append(converter.convert(
-                    converter.ConvertRequest(item.path, target, folder, quality, resize)))
+                    converter.ConvertRequest(item.path, target, folder, quality, resize), step))
             except Exception as exc:  # 1 枚の失敗で全体を止めない
                 result.issues.append(record_failure(logger, item.path, "変換", exc, context={
                     "target": target, "quality": quality,

@@ -25,6 +25,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from config import APP_NAME
 from core import drives, photo_finder
+from gui.progress import make_stages
+from gui.progress_panel import ProgressPanel
 from gui.thumbnail import PreviewImage, load_preview, shrink_factor
 from utils.file_utils import format_size, open_file
 
@@ -69,6 +71,10 @@ class PhotoFinderWindow(tk.Toplevel):
         self.var_scan = tk.StringVar(value="左の「場所」を選ぶと、写真のあるフォルダを探します。")
         self.var_folder = tk.StringVar(value="フォルダを選ぶと、写真が並びます。クリックで選べます。")
         self.var_hover = tk.StringVar(value="")
+        self.var_thumbs = tk.StringVar(value="")
+        self.thumb_total = 0  # 表示中のフォルダで、作っている縮小画像の数
+        self.thumb_done = 0
+        self.folder_index: Dict[str, int] = {}
         self.var_selected = tk.StringVar(value="選んだ写真：0枚")
 
         self._build()
@@ -109,7 +115,8 @@ class PhotoFinderWindow(tk.Toplevel):
         head = ttk.Frame(mid)
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
-        ttk.Label(head, textvariable=self.var_scan, wraplength=310, justify="left").grid(row=0, column=0, sticky="w")
+        self.scan_panel = ProgressPanel(head, status_var=self.var_scan, wraplength=300)
+        self.scan_panel.grid(row=0, column=0, sticky="ew")
         self.btn_stop = ttk.Button(head, text="中止", command=self._stop_scan, state="disabled")
         self.btn_stop.grid(row=0, column=1, sticky="ne", padx=(6, 0))
         frame = ttk.Frame(mid)
@@ -148,6 +155,9 @@ class PhotoFinderWindow(tk.Toplevel):
         self.btn_none = ttk.Button(bar, text="このフォルダの選択を外す", command=lambda: self._select_folder(False))
         self.btn_all.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.btn_none.grid(row=1, column=1, sticky="w", padx=(6, 0), pady=(6, 0))
+        # 縮小画像を作っている間の進み具合
+        self.thumb_bar = ttk.Progressbar(bar, mode="determinate")
+        self.thumb_label = ttk.Label(bar, textvariable=self.var_thumbs, style="Sub.TLabel")
         self.canvas = tk.Canvas(right, background="#f7f7f7", highlightthickness=0)
         vscroll = ttk.Scrollbar(right, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=vscroll.set)
@@ -248,7 +258,7 @@ class PhotoFinderWindow(tk.Toplevel):
             return
         self.var_place_note.set(place.note() or str(place.path))
         if not place.ready:
-            self.var_scan.set(f"{place.title()} にはカード・ディスクが入っていません。")
+            self.scan_panel.reset(f"{place.title()} にはカード・ディスクが入っていません。")
             return
         if self.place is not None and self.place.path == place.path and self._scanning():
             return
@@ -268,14 +278,15 @@ class PhotoFinderWindow(tk.Toplevel):
         self.folders = {}
         self.folder_tree.delete(*self.folder_tree.get_children())
         self._show_folder(None)
-        self.var_scan.set(f"{place.title()} の中を探しています…")
+        self.scan_panel.begin(make_stages([("scan", "探す", 1)]), f"{place.title()} の中を探しています…")
         events = self.events
 
         def work() -> None:
             try:
                 result = photo_finder.find_photo_folders(
                     place.path, cancel,
-                    progress=lambda dirs, photos, path: events.put(("scan_progress", generation, dirs, photos, path)),
+                    progress=lambda dirs, photos, path, part: events.put(
+                        ("scan_progress", generation, dirs, photos, path, part)),
                     on_found=lambda folder: events.put(("found", generation, folder)))
                 events.put(("scan_done", generation, result))
             except Exception as exc:
@@ -322,15 +333,16 @@ class PhotoFinderWindow(tk.Toplevel):
             self.folder_tree.selection_set(selected[0])
             self.folder_tree.see(selected[0])
         head = "探すのを中止しました" if result.cancelled else "探し終わりました"
+        self.scan_panel.end(completed=not result.cancelled)
         if not result.folders:
-            self.var_scan.set(f"{head}：写真は見つかりませんでした（{result.scanned_dirs:,} フォルダを調べました）。")
+            self.var_scan.set(f"{head}：写真は見つかりませんでした（{result.scanned_dirs:,}フォルダを調べました）。")
             return
         cameras = sum(1 for f in result.folders if f.is_camera)
-        text = (f"{head}：写真のあるフォルダ {len(result.folders):,}（写真 {result.photo_count:,}枚）")
+        text = f"{head}：写真のあるフォルダ{len(result.folders):,}か所\n写真{result.photo_count:,}枚"
         if cameras:
-            text += f"／うちカメラ・スマホのフォルダ {cameras:,}"
+            text += f"\n（うちカメラ・スマホのフォルダ{cameras:,}か所）"
         if result.unreadable_dirs:
-            text += f"／開けないフォルダ {result.unreadable_dirs:,}"
+            text += f"\n開けないフォルダ{result.unreadable_dirs:,}か所"
         self.var_scan.set(text)
 
     # ================================================================ 3. 写真を選ぶ
@@ -352,13 +364,29 @@ class PhotoFinderWindow(tk.Toplevel):
             self.var_folder.set("フォルダを選ぶと、写真が並びます。クリックで選べます。")
         elif self.folder_photos:
             self.var_folder.set(f"{path}（{len(self.folder_photos):,}枚）")
+        self.folder_index = {str(p): i for i, p in enumerate(self.folder_photos)}
         self.canvas.yview_moveto(0)
         self._layout_tiles()
         generation = self.thumb_generation
+        self.thumb_total, self.thumb_done = 0, 0
         for photo in self.folder_photos:
             if str(photo) not in self.thumbs:
                 self.thumb_requests.put((generation, photo))
+                self.thumb_total += 1
+        self._show_thumb_progress()
         self._update_buttons()
+
+    def _show_thumb_progress(self) -> None:
+        """縮小画像を作っている間だけ、小さなバーと枚数を出す。"""
+        if self.thumb_total and self.thumb_done < self.thumb_total:
+            self.thumb_bar.configure(maximum=self.thumb_total, value=self.thumb_done)
+            self.var_thumbs.set(f"縮小画像を作っています {self.thumb_done:,}／{self.thumb_total:,}枚")
+            if not self.thumb_bar.winfo_ismapped():
+                self.thumb_bar.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+                self.thumb_label.grid(row=2, column=1, columnspan=2, sticky="w", padx=(6, 0), pady=(6, 0))
+        else:
+            self.thumb_bar.grid_remove()
+            self.thumb_label.grid_remove()
 
     def _layout_tiles(self) -> None:
         canvas = self.canvas
@@ -507,22 +535,25 @@ class PhotoFinderWindow(tk.Toplevel):
                 if kind == "thumb":
                     _, generation, path, image = event
                     self.thumbs[str(path)] = self._make_thumb(image)
-                    if generation == self.thumb_generation and path in self.folder_photos:
-                        self._draw_tile(self.folder_photos.index(path))
+                    if generation == self.thumb_generation and str(path) in self.folder_index:
+                        self._draw_tile(self.folder_index[str(path)])
+                        self.thumb_done += 1
+                        self._show_thumb_progress()
                 elif kind in ("found", "scan_progress", "scan_done", "scan_failed"):
                     if event[1] != self.scan_generation:
                         continue  # 前に選んでいた場所の結果
                     if kind == "found":
                         self._insert_folder(event[2])
                     elif kind == "scan_progress":
-                        _, _, dirs, photos, path = event
-                        self.var_scan.set(f"探しています… {dirs:,} フォルダを調べ、写真 {photos:,}枚\n{path}")
+                        _, _, dirs, photos, path, part = event
+                        self.scan_panel.update("scan", part, 1, f"探しています（%は目安）… {dirs:,}フォルダを調べ、"
+                                                                f"写真 {photos:,}枚\n{path}")
                     elif kind == "scan_done":
                         self._on_scan_done(event[2])
                     else:
                         self.btn_stop.configure(state="disabled")
                         issue = event[2]
-                        self.var_scan.set(f"探せませんでした：[{issue.code}] {issue.message}")
+                        self.scan_panel.end(f"探せませんでした：[{issue.code}] {issue.message}", completed=False)
         except queue.Empty:
             pass
         except tk.TclError:

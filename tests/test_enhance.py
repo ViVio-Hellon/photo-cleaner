@@ -125,6 +125,11 @@ class EnhanceTest(unittest.TestCase):
             return sum(abs(r.data[i] - r.data[i + 4]) for i in range(0, len(r.data) - 4, 4))
         self.assertLess(roughness(smooth), roughness(image) / 4)
 
+    def test_progress_by_band(self):
+        rows = []
+        en.enhance(make(9, 20), en.SHARP, band_rows=6, progress=lambda done, total: rows.append((done, total)))
+        self.assertEqual(rows, [(6, 20), (12, 20), (18, 20), (20, 20)])
+
     def test_alpha_is_kept(self):
         image = make(8, 8, alpha=128)
         self.assertEqual(en.enhance(image, en.SHARP).data[3::4], image.data[3::4])

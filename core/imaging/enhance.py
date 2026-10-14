@@ -210,7 +210,7 @@ def apply_levels(r: Raster, levels: Levels) -> Raster:
 # ---------------------------------------------------------------- 入口
 
 def enhance(r: Raster, mode: str, levels: Optional[Levels] = None,
-            band_rows: int = BAND_ROWS) -> Raster:
+            band_rows: int = BAND_ROWS, progress: Optional[Callable[[int, int], None]] = None) -> Raster:
     """画像を加工する。levels は「鮮明」の明るさの範囲（省略時はこの画像から測る）。"""
     if mode not in _AMOUNT or r.width == 0 or r.height == 0:
         return r
@@ -238,6 +238,8 @@ def enhance(r: Raster, mode: str, levels: Optional[Levels] = None,
         for i in range(_PAD, _PAD + (y1 - y0)):
             start = i * pw + _PAD * 4
             out.append(result[start:start + stride])
+        if progress:
+            progress(y1, h)  # 加工し終えた行数
     data = bytearray(b"".join(out))
     data[3::4] = r.data[3::4]  # 透明度はそのまま
     return Raster(w, h, bytes(data))

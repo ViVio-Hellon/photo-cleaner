@@ -19,7 +19,8 @@ from core.diagnostics import CATALOG, write_why_sheet
 from core.imaging import batch, converter, geometry, wic
 from core.models import ERROR
 from gui.preview import PreviewPane
-from gui.progress import ProgressTracker, format_duration, make_stages
+from gui.progress import format_duration, make_stages
+from gui.progress_panel import ProgressPanel
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import Cancelled, describe_error, format_size, open_file, open_in_explorer
 from utils.logging_utils import current_log_dir, run_context
@@ -57,7 +58,6 @@ class ConvertWindow(tk.Toplevel):
         self.cancel_event = threading.Event()
         self.recollect = False
         self.events: "queue.Queue[tuple]" = queue.Queue()
-        self.tracker: Optional[ProgressTracker] = None
         self.last_edited = "width"
         self._updating = False
 
@@ -75,8 +75,6 @@ class ConvertWindow(tk.Toplevel):
         self.var_output = tk.StringVar()
         self.custom_output: Optional[Path] = None
         self.var_status = tk.StringVar(value="")
-        self.var_percent = tk.StringVar(value="")
-        self.var_time = tk.StringVar(value="")
 
         self._build()
         self._on_format_changed()
@@ -216,12 +214,8 @@ class ConvertWindow(tk.Toplevel):
         bottom = ttk.Frame(outer)
         bottom.grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
         bottom.columnconfigure(0, weight=1)
-        self.progress = ttk.Progressbar(bottom, mode="determinate", maximum=1000)
-        self.progress.grid(row=0, column=0, sticky="ew")
-        ttk.Label(bottom, textvariable=self.var_percent, width=5, anchor="e").grid(row=0, column=1, padx=(6, 0))
-        ttk.Label(bottom, textvariable=self.var_status, wraplength=1000, justify="left").grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Label(bottom, textvariable=self.var_time, style="Sub.TLabel").grid(row=2, column=0, sticky="w")
+        self.panel = ProgressPanel(bottom, status_var=self.var_status, wraplength=1000)
+        self.panel.grid(row=0, column=0, columnspan=2, sticky="ew")
         actions = ttk.Frame(bottom)
         actions.grid(row=3, column=0, columnspan=2, sticky="e", pady=(PAD, 0))
         self.btn_open = ttk.Button(actions, text="保存先を開く", command=self._open_output, state="disabled")
@@ -279,10 +273,7 @@ class ConvertWindow(tk.Toplevel):
         self.image_list.delete(0, "end")
         self.var_summary.set(NO_SOURCE)
         self.preview.show(None, [])
-        self.var_status.set("")
-        self.var_time.set("")
-        self.progress.configure(value=0)
-        self.var_percent.set("")
+        self.panel.reset()
         self.btn_open.configure(state="disabled")
         self._refresh_output()
         self._update_result_size()
@@ -298,6 +289,7 @@ class ConvertWindow(tk.Toplevel):
             return
         sources, recursive = list(self.sources), self.var_recursive.get()
         self.var_summary.set(f"{len(sources):,}件を調べています…")
+        self.panel.begin(None, "画像を探しています…")
         self._run("collect", lambda cancel, progress: batch.collect_images(sources, recursive, cancel, progress))
 
     def _on_collected(self, collection: batch.Collection) -> None:
@@ -307,6 +299,8 @@ class ConvertWindow(tk.Toplevel):
             return
         self.collection = collection
         self.result = None
+        self.panel.end(f"画像を探し終わりました：{len(collection.items):,}枚。"
+                       + ("設定を選んで「変換する」を押してください。" if collection.items else ""))
         self.image_list.delete(0, "end")
         for item in collection.items:
             try:
@@ -540,10 +534,7 @@ class ConvertWindow(tk.Toplevel):
                 return
         quality = int(self.var_quality.get())
         report_dir = current_log_dir()
-        self.tracker = ProgressTracker(make_stages([("convert", "変換", 1)]))
-        self.progress.configure(value=0)
-        self.var_percent.set("0%")
-        self.var_status.set("変換しています…")
+        self.panel.begin(make_stages([("convert", "変換", 1)]), "変換しています…")
         self._run("convert", lambda cancel, progress, run_id: batch.convert_many(
             items, target, quality, rule, output_dir, cancel, progress, report_dir, run_id))
 
@@ -560,14 +551,12 @@ class ConvertWindow(tk.Toplevel):
                 kind = event[0]
                 if kind == "progress":
                     _, stage, current, total, message = event
+                    if self.cancel_event.is_set():
+                        continue  # 「中止しています」を表示したままにする
                     if stage == "collect":
-                        self.var_summary.set(message)
-                    elif self.tracker is not None:
-                        fraction = self.tracker.update(stage, current, total)
-                        self.progress.configure(value=round(fraction * 1000))
-                        self.var_percent.set(f"{int(fraction * 100)}%")
-                        if not self.cancel_event.is_set():
-                            self.var_status.set(f"変換しています：{message}")
+                        self.panel.update(stage, current, total, message)
+                    else:
+                        self.panel.update(stage, current, total, f"変換しています：{message}")
                 elif kind == "done":
                     self.worker = None
                     if event[1] == "collect":
@@ -582,11 +571,12 @@ class ConvertWindow(tk.Toplevel):
                         self._recollect()
                     else:
                         self.var_summary.set("画像を探すのを中止しました。")
+                        self.panel.end("画像を探すのを中止しました。", completed=False)
                     self._update_buttons()
                 elif kind == "failed":
                     self.worker = None
                     issue = event[2]
-                    self.var_status.set(f"止まりました：[{issue.code}] {issue.message}")
+                    self.panel.end(f"止まりました：[{issue.code}] {issue.message}", completed=False)
                     self._update_buttons()
                     messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n実行ID：{issue.run_id}",
                                          parent=self)
@@ -598,8 +588,6 @@ class ConvertWindow(tk.Toplevel):
             pass
         except tk.TclError:
             return
-        if self._busy() and self.tracker is not None and self.worker_kind == "convert":
-            self.var_time.set(self.tracker.time_text())
         try:
             self.after(100, self._poll)
         except tk.TclError:
@@ -608,9 +596,8 @@ class ConvertWindow(tk.Toplevel):
     def _on_converted(self, result: batch.BatchResult) -> None:
         self.result = result
         self.finished = True
-        self.progress.configure(value=1000 if not result.cancelled else self.progress["value"])
-        self.var_percent.set("100%" if not result.cancelled else self.var_percent.get())
-        self.var_time.set(f"かかった時間 {format_duration(result.seconds)}")
+        self.panel.end(completed=not result.cancelled)
+        self.panel.var_time.set(f"かかった時間 {format_duration(result.seconds)}")
         ok, errors = len(result.results), result.error_count
         self.btn_open.configure(state="normal" if ok else "disabled")
         if result.total == 1 and ok == 1:

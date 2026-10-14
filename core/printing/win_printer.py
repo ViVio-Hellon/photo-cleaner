@@ -403,7 +403,13 @@ def print_photos(choice: PrinterChoice, photos: Sequence[PrintPhoto], settings: 
             check_cancel(cancel)
             if api.gdi32.StartPage(hdc) <= 0:
                 raise PrintError("ページを始められません（StartPage）")
-            drawn, issues = draw_page(painter, page, frame, actual, on_photo)
+            def on_step(placed, part: float, text: str, number=page.number) -> None:
+                check_cancel(cancel)
+                if progress:
+                    progress(done - 1 + part, total,
+                             f"{number}ページ目・{done}／{total}枚目：{placed.photo.path.name}（{text}）")
+
+            drawn, issues = draw_page(painter, page, frame, actual, on_photo, on_step)
             outcome.photos += drawn
             outcome.issues.extend(issues)
             if api.gdi32.EndPage(hdc) <= 0:

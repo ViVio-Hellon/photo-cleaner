@@ -60,6 +60,9 @@ def configure_styles(root: tk.Misc) -> None:
     style.configure("Percent.TLabel", font=(base.cget("family"), 10, "bold"))
     style.configure("Start.TButton", font=(base.cget("family"), 12, "bold"), padding=(24, 8))
     style.configure("Tile.TButton", font=(base.cget("family"), 14, "bold"), padding=(16, 14))
+    # 進み具合のバー：進んだ部分を青で、はっきり見えるようにする（Windows の標準の見た目では緑のまま）
+    style.configure("Horizontal.TProgressbar", background="#3a7bd5", troughcolor="#e4e4e4",
+                    lightcolor="#5b93e0", darkcolor="#2f64b0", bordercolor="#b0b0b0")
 
 
 class CleanerWindow:

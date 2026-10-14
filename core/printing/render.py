@@ -17,6 +17,7 @@ from core.imaging import converter, enhance as en, raster as rs
 from core.models import FileIssue
 from core.printing import layout as lay
 from core.printing.job import PagePlan, Placed
+from utils.file_utils import Cancelled
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +30,20 @@ class PainterError(Exception):
 
 
 def draw_page(painter, page: PagePlan, frame: lay.PageFrame, settings: lay.PrintSettings,
-              on_photo=None) -> Tuple[int, List[FileIssue]]:
-    """1 ページを描く。戻り値は (描けた写真の枚数, 読めなかった写真のエラー)。"""
+              on_photo=None, on_step=None) -> Tuple[int, List[FileIssue]]:
+    """1 ページを描く。戻り値は (描けた写真の枚数, 読めなかった写真のエラー)。
+
+    on_photo(placed)              … 写真 1 枚に取りかかるとき
+    on_step(placed, 割合, 説明)   … その 1 枚の中の進み具合（読み込み → 加工 → プリンターへ送る）
+    """
     drawn, issues = 0, []
     if page.title and frame.title is not None:
         painter.text(page.title, frame.title, lay.TITLE_MM * 0.5, ALIGN_LEFT, True)
     for placed in page.placed:
         if on_photo:
             on_photo(placed)
-        issue = draw_photo(painter, placed, settings)
+        step = (lambda part, text, placed=placed: on_step(placed, part, text)) if on_step else None
+        issue = draw_photo(painter, placed, settings, step)
         if issue is None:
             drawn += 1
         else:
@@ -49,30 +55,45 @@ def draw_page(painter, page: PagePlan, frame: lay.PageFrame, settings: lay.Print
     return drawn, issues
 
 
-def draw_photo(painter, placed: Placed, settings: lay.PrintSettings):
+def draw_photo(painter, placed: Placed, settings: lay.PrintSettings, step=None):
     """写真 1 枚を描く。読めなければ灰色の枠を描いて、エラーを返す。"""
     photo = placed.photo
     if not photo.ok:
         painter.placeholder(placed.slot.photo, f"読み込めません：{photo.path.name}")
         return photo.issue or record_failure(logger, photo.path, "印刷", ValueError("写真を読み込めません"))
     try:
-        image = load_for_print(placed, settings, painter.dpi)
+        image = load_for_print(placed, settings, painter.dpi, step)
+    except Cancelled:
+        raise  # 中止は、写真のエラーではない
     except Exception as exc:
         painter.placeholder(placed.slot.photo, f"読み込めません：{photo.path.name}")
         return record_failure(logger, photo.path, "印刷", exc)
+    if step:
+        step(0.9, "プリンターへ送っています")
     painter.image(image, placed.drawn)  # 描く先の失敗（PainterError）は、そのまま上へ
     return None
 
 
-def load_for_print(placed: Placed, settings: lay.PrintSettings, dpi) -> rs.Raster:
-    """印刷する大きさで写真を読み込み、選ばれていれば文字をくっきりさせる加工をする。"""
+def load_for_print(placed: Placed, settings: lay.PrintSettings, dpi, step=None) -> rs.Raster:
+    """印刷する大きさで写真を読み込み、選ばれていれば文字をくっきりさせる加工をする。
+
+    step(割合, 説明) で 1 枚の中の進み具合を知らせる（読み込み 0〜4 割、加工 4〜9 割）。
+    """
     photo = placed.photo
+    if step:
+        step(0.0, "読み込んでいます")
     _, _, w, h = lay.to_device(placed.drawn, dpi)
     upscale = en.needs_upscale(settings.enhance)
     size = lay.decode_size(photo.size, (w, h), (placed.drawn.w, placed.drawn.h), settings.fit, placed.rotate,
                            upscale=upscale)
     image = converter.load_fitted(photo.info, size, settings.fit, placed.rotate)
-    return en.enhance(image, settings.enhance)
+    if settings.enhance == en.NONE:
+        return image
+    name = en.MODE_NAMES.get(settings.enhance, "")
+    if step:
+        step(0.4, f"「{name}」の加工をしています")
+    report = (lambda done, total: step(0.4 + 0.5 * done / total, f"「{name}」の加工をしています")) if step else None
+    return en.enhance(image, settings.enhance, progress=report)
 
 
 class RasterPainter:

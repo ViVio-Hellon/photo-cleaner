@@ -48,6 +48,25 @@ class FinderTest(unittest.TestCase):
         self.assertEqual(len(found), 2)
         self.assertTrue(camera.period())
 
+    def test_progress_estimate_moves_forward(self):
+        for top in ("A", "B", "C", "D"):
+            for sub in ("1", "2", "3"):
+                big(self.root / top / sub / "a.jpg")
+        reports = []
+        clock = [0.0]
+
+        def fake_monotonic():
+            clock[0] += 1.0  # 毎回「0.2 秒より後」にして、全部のフォルダで知らせを受け取る
+            return clock[0]
+
+        from unittest import mock
+        with mock.patch.object(photo_finder.time, "monotonic", fake_monotonic):
+            photo_finder.find_photo_folders(self.root, progress=lambda d, p, path, part: reports.append(part))
+        self.assertEqual(len(reports), 17)  # 根元 + 4 + 12 フォルダ
+        self.assertEqual(reports, sorted(reports))  # 戻らない
+        self.assertLessEqual(max(reports), 0.99)
+        self.assertGreater(reports[-1], 0.8)
+
     def test_symlinks_are_not_followed(self):
         big(self.root / "写真" / "a.jpg")
         try:
