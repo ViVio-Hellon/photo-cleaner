@@ -1,5 +1,6 @@
-"""Photo Cleaner のメイン画面（tkinter）。
+"""重複削除・GPS/EXIF 削除の画面（tkinter）と、一覧画面などの共通部品。
 
+起動直後のメニューは gui/home_window.py。この画面はメニューで選んだときに開く。
 画面は表示と操作の受付だけを担当し、写真の処理はすべて core パッケージに任せる。
 時間のかかる処理は別スレッドで実行し、進み具合をキュー経由で画面に反映する
 （tkinter の部品は画面のスレッドからしか触らない）。
@@ -15,19 +16,17 @@ from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Callable, List, Optional, Tuple
 
-import config
-from config import APP_NAME, APP_VERSION, Settings
+from config import APP_NAME, Settings
 from core.models import ERROR, SKIPPED, WARNING
 from core.photo_processor import (AnalysisResult, PhotoProcessor, ProcessOptions, ProcessResult,
                                   default_output_dir, free_space, required_space)
 from core.metadata_cleaner import MetadataInfo
 from core.diagnostics import CATALOG, record_failure, write_why_sheet
 from gui.preview import PreviewPane
-from gui.settings_dialog import SettingsDialog
 from gui.progress import ANALYSIS_STAGES, ProgressTracker, format_duration, processing_stages
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import describe_error, format_size, open_file, open_in_explorer
-from utils.logging_utils import current_log_dir, note_activity, resolve_log_dir, setup_logging
+from utils.logging_utils import note_activity
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +48,30 @@ def configure_fonts(root: tk.Tk) -> None:
             pass
 
 
-class MainWindow:
-    def __init__(self, root: tk.Tk, settings: Settings, log_dir: Path,
-                 initial_sources: Optional[List[Path]] = None, previous_exit: Optional[str] = None):
-        self.root = root
+def configure_styles(root: tk.Misc) -> None:
+    style = ttk.Style(root)
+    if "vista" not in style.theme_names() and "clam" in style.theme_names():
+        style.theme_use("clam")
+    base = tkfont.nametofont("TkDefaultFont")
+    style.configure("Title.TLabel", font=(base.cget("family"), 18, "bold"))
+    style.configure("Sub.TLabel", foreground="#555555")
+    style.configure("Count.TLabel", font=(base.cget("family"), 16, "bold"))
+    style.configure("Value.TLabel", font=(base.cget("family"), 11, "bold"))
+    style.configure("Percent.TLabel", font=(base.cget("family"), 10, "bold"))
+    style.configure("Start.TButton", font=(base.cget("family"), 12, "bold"), padding=(24, 8))
+    style.configure("Tile.TButton", font=(base.cget("family"), 14, "bold"), padding=(16, 14))
+
+
+class CleanerWindow:
+    """重複削除・GPS/EXIF 削除の画面（メニューから開く別の窓）。"""
+
+    TITLE = "重複削除・GPS/EXIF削除"
+
+    def __init__(self, parent: tk.Misc, settings: Settings, log_dir: Path,
+                 initial_sources: Optional[List[Path]] = None, on_closed: Optional[Callable[[], None]] = None):
+        self.root = tk.Toplevel(parent)
+        self.on_closed = on_closed
+        root = self.root
         self.settings = settings
         self.log_dir = log_dir
         self.processor = PhotoProcessor(settings)
@@ -93,27 +112,13 @@ class MainWindow:
         if initial_sources:
             # start.bat のアイコンに写真・フォルダを落として起動した場合
             self.root.after(400, lambda: self._add_sources(list(initial_sources), "起動時の指定"))
-        # 画面の操作中に起きた想定外のエラーも、ログに残してから知らせる
-        self.root.report_callback_exception = self._on_ui_error
-        if previous_exit:
-            self.root.after(600, lambda: self._notify_previous_exit(previous_exit))
 
     # ================================================================ 画面の組み立て
     def _build(self) -> None:
         root = self.root
-        root.title(f"{APP_NAME} {APP_VERSION}")
-        root.geometry("780x840")
-        root.minsize(680, 780)
-        style = ttk.Style(root)
-        if "vista" not in style.theme_names() and "clam" in style.theme_names():
-            style.theme_use("clam")
-        base = tkfont.nametofont("TkDefaultFont")
-        style.configure("Title.TLabel", font=(base.cget("family"), 18, "bold"))
-        style.configure("Sub.TLabel", foreground="#555555")
-        style.configure("Count.TLabel", font=(base.cget("family"), 16, "bold"))
-        style.configure("Value.TLabel", font=(base.cget("family"), 11, "bold"))
-        style.configure("Percent.TLabel", font=(base.cget("family"), 10, "bold"))
-        style.configure("Start.TButton", font=(base.cget("family"), 12, "bold"), padding=(24, 8))
+        root.title(f"{self.TITLE} - {APP_NAME}")
+        root.geometry("780x800")
+        root.minsize(680, 740)
 
         outer = ttk.Frame(root, padding=PAD)
         outer.pack(fill="both", expand=True)
@@ -122,14 +127,9 @@ class MainWindow:
         header = ttk.Frame(outer)
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text="Photo Cleaner", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(header, text="写真はこのパソコンの中だけで処理します（外部へは送信しません）。",
+        ttk.Label(header, text=self.TITLE, style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text="同じ写真を「重複」フォルダへ退避し、GPS・EXIFを消したコピーを作ります（元の写真は削除しません）。",
                   style="Sub.TLabel").grid(row=1, column=0, sticky="w")
-        tools = ttk.Frame(header)
-        tools.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(tools, text="写真を探す（ドライブ・SDカード）", command=self._open_finder).pack(side="left")
-        ttk.Button(tools, text="A4 に並べて印刷", command=self._open_print).pack(side="left", padx=(6, 0))
-        ttk.Button(tools, text="画像の変換・サイズ変更", command=self._open_converter).pack(side="left", padx=(6, 0))
 
         # --- 1. 写真の指定
         box = ttk.LabelFrame(outer, text=SOURCES_TITLE, padding=PAD)
@@ -141,12 +141,14 @@ class MainWindow:
         self.btn_files = ttk.Button(buttons, text="ファイル選択", command=self._choose_files)
         self.btn_folder = ttk.Button(buttons, text="フォルダ選択", command=self._choose_folder)
         self.btn_clear = ttk.Button(buttons, text="選択をクリア", command=self._clear_sources)
+        self.btn_find = ttk.Button(box, text="写真を探す（ドライブ・SDカード）", command=self._open_finder)
         self.chk_sub = ttk.Checkbutton(buttons, text="サブフォルダも含める", variable=self.var_subfolders,
                                        command=self._on_subfolders_changed)
         self.btn_files.pack(side="left")
         self.btn_folder.pack(side="left", padx=(6, 0))
         self.btn_clear.pack(side="left", padx=(6, 0))
         self.chk_sub.pack(side="left", padx=(16, 0))
+        self.btn_find.grid(row=3, column=0, sticky="w", pady=(6, 0))
         self.drop_hint = ttk.Label(box, text="エクスプローラーから写真やフォルダを、この画面へドラッグ＆ドロップすることもできます"
                                              "（複数まとめて可）。", style="Sub.TLabel")
         list_frame = ttk.Frame(box)
@@ -231,9 +233,7 @@ class MainWindow:
         self.btn_cancel.pack(side="left", padx=(8, 0))
         tools = ttk.Frame(bottom)
         tools.grid(row=3, column=2, sticky="e", pady=(PAD, 0))
-        ttk.Button(tools, text="設定", command=self._open_settings).pack(side="left")
-        ttk.Button(tools, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).pack(
-            side="left", padx=(6, 0))
+        ttk.Button(tools, text="閉じる", command=self._on_close).pack(side="left")
 
         outer.rowconfigure(1, weight=1)
         self._update_buttons()
@@ -568,8 +568,7 @@ class MainWindow:
         if self.busy and self.tracker is not None:
             self.var_time.set(self.tracker.time_text())
         if self.closing and not self.busy:
-            self.drop_target.disable()
-            self.root.destroy()
+            self._destroy()
             return
         self.root.after(100, self._poll_events)
 
@@ -581,13 +580,19 @@ class MainWindow:
 
     def _on_close(self) -> None:
         if self.busy:
-            if not messagebox.askyesno(APP_NAME, "処理中です。中止して終了しますか？", parent=self.root):
+            if not messagebox.askyesno(APP_NAME, "処理中です。中止して閉じますか？\n（処理中の 1 枚が終わってから閉じます）",
+                                       parent=self.root):
                 return
             self.cancel_event.set()
             self.closing = True
             return
+        self._destroy()
+
+    def _destroy(self) -> None:
         self.drop_target.disable()
         self.root.destroy()
+        if self.on_closed:
+            self.on_closed()
 
     # ================================================================ 一覧画面
     def _show_duplicates(self) -> None:
@@ -609,55 +614,28 @@ class MainWindow:
             messagebox.showerror(APP_NAME, f"なぜなぜ分析シートを作れませんでした。\n{describe_error(exc)}",
                                  parent=parent)
 
-    # ================================================================ 画像の変換
-    def _open_converter(self) -> None:
-        from gui.convert_window import ConvertWindow
-
-        logger.info("画像の変換画面を開きました")
-        ConvertWindow(self.root)
-
-    # ================================================================ 写真を探す・印刷
+    # ================================================================ 写真を探す
     def _open_finder(self) -> None:
-        from gui.convert_window import ConvertWindow
         from gui.photo_finder_window import PhotoFinderWindow
-        from gui.print_window import PrintWindow
 
-        logger.info("写真を探す画面を開きました")
-        PhotoFinderWindow(self.root, [
-            ("A4 に並べて印刷", lambda paths: PrintWindow(self.root, paths)),
-            ("形式変換・サイズ変更", lambda paths: ConvertWindow(self.root, paths)),
-            ("重複・GPS の処理に追加", lambda paths: self._add_sources(paths, "写真を探す")),
-        ])
+        if self.busy and self.worker_kind == "process":
+            messagebox.showinfo(APP_NAME, "処理中です。終わってから写真を追加してください。", parent=self.root)
+            return
+        PhotoFinderWindow(self.root, [("この写真を追加", lambda paths: self._add_sources(paths, "写真を探す"))])
 
-    def _open_print(self) -> None:
-        from gui.print_window import PrintWindow
+    # ================================================================ メニューから使う
+    def is_working(self) -> bool:
+        return self.busy
 
-        logger.info("印刷の画面を開きました")
-        PrintWindow(self.root)
+    def stop_work(self) -> None:
+        self.cancel_event.set()
 
-    # ================================================================ 設定・ログ
-    def _open_settings(self) -> None:
-        SettingsDialog(self.root, self.settings, self.log_dir, self._on_settings_saved)
-
-    def _on_settings_saved(self, settings: Settings) -> None:
-        self.log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
-                                     settings.log_keep_days)
-        note_activity("待機中")
-        message = f"設定を保存しました。\n\nログの保存先：{self.log_dir}"
-        if current_log_dir() != resolve_log_dir(settings.log_folder, config.app_dir()):
-            message += "\n（指定のフォルダに書き込めないため、別の場所を使っています）"
-        messagebox.showinfo(APP_NAME, message, parent=self.root)
-
-    def _notify_previous_exit(self, message: str) -> None:
-        if messagebox.askyesno(APP_NAME, f"{message}\n\n原因を調べるため、ログフォルダを開きますか？\n"
-                                         f"（crash.log と photo_cleaner_日付.log に記録があります）",
-                               parent=self.root):
-            self._open_folder(self.log_dir)
-
-    def _on_ui_error(self, exc_type, exc, tb) -> None:
-        issue = record_failure(logger, "", "画面の操作", exc, symptom="画面の操作中にエラーが起きました")
-        messagebox.showerror(APP_NAME, f"エラーが発生しました。\n\n[{issue.code}] {issue.message}\n\n"
-                                       f"ログフォルダ（{self.log_dir}）に詳しい記録があります。", parent=self.root)
+    def add_paths(self, paths: List[Path], how: str) -> None:
+        """メニューから写真が渡された（start.bat へのドロップなど）。"""
+        if self.busy and self.worker_kind == "process":
+            messagebox.showinfo(APP_NAME, "処理中のため、渡された写真は受け付けませんでした。", parent=self.root)
+            return
+        self._add_sources(paths, how)
 
     def _open_folder(self, path: Path, select: bool = False) -> None:
         try:
@@ -869,9 +847,3 @@ class ResultDialog(tk.Toplevel):
             messagebox.showerror(APP_NAME, f"レポートを開けませんでした。\n{describe_error(exc)}", parent=self)
 
 
-def run(settings: Settings, log_dir: Path, initial_sources: Optional[List[Path]] = None,
-        previous_exit: Optional[str] = None) -> None:
-    root = tk.Tk()
-    configure_fonts(root)
-    MainWindow(root, settings, log_dir, initial_sources, previous_exit)
-    root.mainloop()

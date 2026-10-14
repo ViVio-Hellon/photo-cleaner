@@ -38,7 +38,7 @@ CACHE_LIMIT = 240
 class PrintWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
         super().__init__(parent)
-        self.title("A4 に並べて印刷")
+        self.title("印刷（A4 に並べて印刷）")
         self.geometry("1240x880")
         self.minsize(1100, 820)
         self.transient(parent)
@@ -62,7 +62,7 @@ class PrintWindow(tk.Toplevel):
         self.fonts: Dict[int, tkfont.Font] = {}
 
         self.var_orientation = tk.StringVar(value=lay.PORTRAIT)
-        self.var_arrangement = tk.StringVar(value=lay.ARRANGEMENT_BY_KEY["4"].label)
+        self.var_arrangement = tk.StringVar(value="4")
         self.var_fit = tk.StringVar(value=lay.FIT_WHOLE)
         self.var_rotate = tk.BooleanVar(value=False)
         self.var_caption = tk.StringVar(value=dict(lay.CAPTIONS)[lay.CAPTION_NONE])
@@ -153,22 +153,33 @@ class PrintWindow(tk.Toplevel):
 
         def label(text):
             nonlocal row
-            ttk.Label(mid, text=text).grid(row=row, column=0, sticky="w", pady=(10 if row else 0, 2))
+            ttk.Label(mid, text=text).grid(row=row, column=0, sticky="w", pady=(8 if row else 0, 2))
             row += 1
 
-        label("用紙")
-        ttk.Label(mid, text="A4（210×297mm）", style="Value.TLabel").grid(row=row, column=0, sticky="w")
+        paper = ttk.Frame(mid)
+        paper.grid(row=row, column=0, sticky="w")
         row += 1
-        label("用紙の向き")
-        line = ttk.Frame(mid)
-        line.grid(row=row, column=0, sticky="w")
-        row += 1
-        ttk.Radiobutton(line, text="縦", value=lay.PORTRAIT, variable=self.var_orientation).pack(side="left")
-        ttk.Radiobutton(line, text="横", value=lay.LANDSCAPE, variable=self.var_orientation).pack(
-            side="left", padx=(12, 0))
+        ttk.Label(paper, text="用紙").pack(side="left")
+        ttk.Label(paper, text="A4", style="Value.TLabel").pack(side="left", padx=(6, 0))
+        ttk.Label(paper, text="向き").pack(side="left", padx=(24, 0))
+        ttk.Radiobutton(paper, text="縦", value=lay.PORTRAIT, variable=self.var_orientation).pack(
+            side="left", padx=(6, 0))
+        ttk.Radiobutton(paper, text="横", value=lay.LANDSCAPE, variable=self.var_orientation).pack(
+            side="left", padx=(8, 0))
         label("1ページに並べる枚数")
-        ttk.Combobox(mid, textvariable=self.var_arrangement, values=[a.label for a in lay.ARRANGEMENTS],
-                     state="readonly", width=28).grid(row=row, column=0, sticky="w")
+        counts = ttk.Frame(mid)
+        counts.grid(row=row, column=0, sticky="w")
+        row += 1
+        grids = [a for a in lay.ARRANGEMENTS if a.grid]
+        for i, arrangement in enumerate(grids):  # 全部が一度に見えるように、選択肢を並べる
+            ttk.Radiobutton(counts, text=arrangement.label.replace("（大きく）", ""), value=arrangement.key,
+                            variable=self.var_arrangement, width=5).grid(row=i // 5, column=i % 5, sticky="w")
+        sizes = [a for a in lay.ARRANGEMENTS if a.cell_mm]
+        for i, arrangement in enumerate(sizes):
+            ttk.Radiobutton(counts, text=arrangement.label.split("の大きさ")[0], value=arrangement.key,
+                            variable=self.var_arrangement).grid(row=2, column=i, sticky="w", pady=(4, 0))
+        ttk.Label(mid, text="L判（89×127mm）・2L判（127×178mm）・名刺（55×91mm）は、\nその大きさで入るだけ並べます",
+                  style="Sub.TLabel", wraplength=320, justify="left").grid(row=row, column=0, sticky="w")
         row += 1
         label("写真の合わせ方")
         ttk.Radiobutton(mid, text="写真全体を入れる（枠に余白が出ることがある）", value=lay.FIT_WHOLE,
@@ -190,14 +201,13 @@ class PrintWindow(tk.Toplevel):
         label("タイトル（各ページの上に入れる。空なら入れない）")
         ttk.Entry(mid, textvariable=self.var_title, width=32).grid(row=row, column=0, sticky="w")
         row += 1
-        ttk.Checkbutton(mid, text="ページ番号を入れる", variable=self.var_page_numbers).grid(
-            row=row, column=0, sticky="w", pady=(10, 0))
-        row += 1
-        label("用紙の端の余白")
         line = ttk.Frame(mid)
-        line.grid(row=row, column=0, sticky="w")
+        line.grid(row=row, column=0, sticky="w", pady=(10, 0))
         row += 1
-        ttk.Combobox(line, textvariable=self.var_margin, values=MARGINS, state="readonly", width=5).pack(side="left")
+        ttk.Checkbutton(line, text="ページ番号を入れる", variable=self.var_page_numbers).pack(side="left")
+        ttk.Label(line, text="余白").pack(side="left", padx=(20, 0))
+        ttk.Combobox(line, textvariable=self.var_margin, values=MARGINS, state="readonly", width=4).pack(
+            side="left", padx=(6, 0))
         ttk.Label(line, text="mm").pack(side="left", padx=(4, 0))
         ttk.Label(mid, text="写真ファイルは読むだけで、書き換えません。\n"
                             "PDFにしたいときは、プリンターの画面で\n「Microsoft Print to PDF」を選んでください。",
@@ -252,7 +262,7 @@ class PrintWindow(tk.Toplevel):
 
     # ================================================================ 設定
     def settings(self) -> lay.PrintSettings:
-        arrangement = next((a.key for a in lay.ARRANGEMENTS if a.label == self.var_arrangement.get()), "4")
+        arrangement = self.var_arrangement.get() if self.var_arrangement.get() in lay.ARRANGEMENT_BY_KEY else "4"
         caption = next((k for k, name in lay.CAPTIONS if name == self.var_caption.get()), lay.CAPTION_NONE)
         try:
             margin = float(self.var_margin.get())
@@ -717,6 +727,13 @@ class PrintWindow(tk.Toplevel):
             open_in_explorer(Path(path), select)
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"フォルダを開けませんでした。\n{describe_error(exc)}", parent=self)
+
+    # ================================================================ メニューから使う
+    def is_working(self) -> bool:
+        return self._busy()
+
+    def stop_work(self) -> None:
+        self.cancel_event.set()
 
     def _close(self) -> None:
         if self._busy() and self.worker_kind == "print":

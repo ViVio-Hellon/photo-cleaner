@@ -67,7 +67,7 @@ def main() -> int:
         return 1
     _enable_high_dpi()
     try:
-        from gui.main_window import run
+        from gui.home_window import run
 
         initial = startup_paths(sys.argv[1:])
         if initial:

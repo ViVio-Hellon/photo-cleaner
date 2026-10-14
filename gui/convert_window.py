@@ -42,7 +42,7 @@ FORMAT_NOTES = {
 class ConvertWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
         super().__init__(parent)
-        self.title("画像の変換・サイズ変更")
+        self.title("変換・修正（形式の変換・サイズ変更）")
         self.geometry("1160x960")
         self.minsize(1040, 900)
         self.transient(parent)
@@ -110,6 +110,8 @@ class ConvertWindow(tk.Toplevel):
         self.btn_folder.pack(side="left", padx=(6, 0))
         self.btn_clear.pack(side="left", padx=(6, 0))
         self.chk_recursive.pack(side="left", padx=(16, 0))
+        self.btn_find = ttk.Button(buttons, text="写真を探す（ドライブ・SDカード）", command=self._open_finder)
+        self.btn_find.pack(side="left", padx=(16, 0))
         self.btn_issues = ttk.Button(buttons, text="対象外・エラーの一覧", command=self._show_issues)
         self.btn_issues.pack(side="right")
         ttk.Label(box, textvariable=self.var_summary, wraplength=1000, justify="left").grid(
@@ -483,7 +485,7 @@ class ConvertWindow(tk.Toplevel):
                 ready = False
         self.btn_convert.configure(state="normal" if ready else "disabled")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
-        for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.chk_recursive):
+        for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.chk_recursive, self.btn_find):
             widget.configure(state="disabled" if busy and self.worker_kind == "convert" else "normal")
         issues = self._all_issues()
         self.btn_issues.configure(state="normal" if issues else "disabled")
@@ -660,6 +662,21 @@ class ConvertWindow(tk.Toplevel):
             self._open_folder(self.result.output_dir)
         else:
             self._open_folder(self.result.results[-1].output, True)
+
+    # ================================================================ 写真を探す・メニューから使う
+    def _open_finder(self) -> None:
+        from gui.photo_finder_window import PhotoFinderWindow
+
+        PhotoFinderWindow(self, [("この写真を変換に追加", lambda paths: self._add_sources(paths, "写真を探す"))])
+
+    def add_paths(self, paths: List[Path], how: str) -> None:
+        self._add_sources(paths, how)
+
+    def is_working(self) -> bool:
+        return self._busy()
+
+    def stop_work(self) -> None:
+        self.cancel_event.set()
 
     def _close(self) -> None:
         if self._busy() and self.worker_kind == "convert":
