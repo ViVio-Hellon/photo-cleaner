@@ -248,6 +248,35 @@ class PrinterHelpersTest(unittest.TestCase):
         self.assertEqual(win_printer.read_devmode(bytes(data)), (9, lay.LANDSCAPE, 3))
         self.assertEqual(win_printer.read_devmode(b""), (0, lay.PORTRAIT, 1))
 
+    def test_patch_devmode(self):
+        data = bytearray(220)
+        struct.pack_into("<I", data, 72, 0x4 | 0x8)  # 用紙の長さ・幅の指定が入っている
+        patched = win_printer.patch_devmode(bytes(data), lay.LANDSCAPE, a4=True, copies=3)
+        self.assertEqual(win_printer.read_devmode(patched), (9, lay.LANDSCAPE, 3))
+        fields = struct.unpack_from("<I", patched, 72)[0]
+        self.assertTrue(fields & win_printer.DM_ORIENTATION and fields & win_printer.DM_PAPERSIZE)
+        self.assertTrue(fields & win_printer.DM_COPIES and fields & win_printer.DM_COLLATE)
+        self.assertFalse(fields & 0xC)  # A4 を優先させる（長さ・幅の指定は外す）
+        self.assertEqual(struct.unpack_from("<h", patched, 100)[0], 1)  # 1 部ずつまとめて
+        self.assertEqual(len(patched), len(data))  # プリンター固有の部分はそのまま
+        portrait = win_printer.patch_devmode(patched, lay.PORTRAIT)
+        self.assertEqual(win_printer.read_devmode(portrait), (9, lay.PORTRAIT, 3))
+        self.assertEqual(win_printer.patch_devmode(b"short", lay.PORTRAIT), b"short")
+
+    def test_parse_pages(self):
+        self.assertEqual(win_printer.parse_pages("2", 5), (2, 2))
+        self.assertEqual(win_printer.parse_pages("2-4", 5), (2, 4))
+        self.assertEqual(win_printer.parse_pages("２〜５", 5), (2, 5))
+        self.assertEqual(win_printer.parse_pages(" 1 - 3 ", 5), (1, 3))
+        for bad in ("", "0", "3-2", "6", "a", "1-2-3"):
+            with self.subTest(text=bad), self.assertRaises(ValueError):
+                win_printer.parse_pages(bad, 5)
+
+    def test_printer_names(self):
+        self.assertTrue(win_printer.PrinterInfo("Microsoft Print to PDF").is_pdf)
+        self.assertFalse(win_printer.PrinterInfo("EPSON LP-S180DN").is_pdf)
+        self.assertIn("いつも使う", win_printer.PrinterInfo("EPSON LP-S180DN", True).label())
+
     def test_available_only_on_windows(self):
         import sys
 

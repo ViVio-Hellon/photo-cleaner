@@ -1,10 +1,16 @@
-"""Windows のプリンターで印刷する（印刷の画面 PrintDlg と GDI を ctypes で使う。追加ライブラリなし）。
+"""Windows のプリンターで印刷する（winspool と GDI を ctypes で使う。追加ライブラリなし）。
 
 流れ:
-    1. choose_printer()：いつものプリンターの画面を出す（用紙 A4・向きを先に設定しておく）
-       プリンター・部数・ページ範囲はここで選べる。「Microsoft Print to PDF」を選べば PDF にできる
-    2. print_photos()：選ばれたプリンターに 1 ページずつ描く（別スレッドで動かしてよい）
-       写真はプリンターの細かさ（最大 300dpi 相当）に合わせて読み込み、StretchDIBits で描く
+    1. list_printers()：プリンターの一覧（いつも使うプリンターが先頭）
+       プリンター・部数・ページは、印刷の画面（gui/print_window.py）の中で選ぶ。
+       Windows 11 の印刷の画面（PrintDlg）は、このようなアプリでは右側に
+       「このアプリは印刷プレビューをサポートしていません」と出てしまうため使わない。
+       見本はアプリの中のプレビューで確かめる
+    2. edit_printer_settings()：「プリンターの設定…」で、プリンターのメーカーの設定画面
+       （用紙トレイ・画質など）を出す。prepare()：印刷に使う設定（DEVMODE）をそろえる
+    3. print_photos()：選ばれたプリンターに 1 ページずつ描く（別スレッドで動かしてよい）
+       写真はプリンターの細かさ（最大 300dpi 相当）に合わせて読み込み、StretchDIBits で描く。
+       「Microsoft Print to PDF」のときは、保存先をアプリで聞いてから渡す
 
 写真ファイルは読むだけで、書き換えない。
 """
@@ -13,11 +19,12 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import struct
 import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.models import FileIssue
 from core.printing import layout as lay
@@ -33,8 +40,17 @@ class PrintError(PainterError):
     """プリンターの失敗（写真 1 枚の問題ではないので、印刷全体を止める）。"""
 
 
-class NoPrinterError(PrintError):
-    pass
+@dataclass
+class PrinterInfo:
+    name: str
+    is_default: bool = False
+
+    @property
+    def is_pdf(self) -> bool:
+        return "pdf" in self.name.lower()
+
+    def label(self) -> str:
+        return self.name + ("（いつも使うプリンター）" if self.is_default else "")
 
 
 @dataclass
@@ -44,8 +60,8 @@ class PrinterChoice:
     from_page: int
     to_page: int
     copies: int = 1
-    paper_code: int = 0  # DEVMODE の用紙番号（A4 = 9）
-    orientation: str = lay.PORTRAIT
+    repeat: int = 1  # プリンターが部数に対応していないとき、アプリが同じページを繰り返して送る回数
+    output: Optional[str] = None  # PDF などファイルに出すときの保存先
 
 
 @dataclass
@@ -65,15 +81,11 @@ def is_available() -> bool:
 
 # ---------------------------------------------------------------- 定数
 
-PD_ALLPAGES = 0x0
-PD_NOSELECTION = 0x4
-PD_PAGENUMS = 0x2
-PD_RETURNDEFAULT = 0x400
-PD_USEDEVMODECOPIESANDCOLLATE = 0x40000
-PD_HIDEPRINTTOFILE = 0x100000
-PD_NOCURRENTPAGE = 0x800000
-PDERR_NODEFAULTPRN = 0x1008
-PDERR_NODEVICES = 0x1007
+PRINTER_ENUM_LOCAL = 0x2
+PRINTER_ENUM_CONNECTIONS = 0x4
+DM_OUT_BUFFER, DM_IN_PROMPT, DM_IN_BUFFER = 0x2, 0x4, 0x8
+IDOK = 1
+DC_COPIES = 18
 
 DM_ORIENTATION = 0x1
 DM_PAPERSIZE = 0x2
@@ -82,8 +94,12 @@ DM_PAPERWIDTH = 0x8
 DMORIENT_PORTRAIT = 1
 DMORIENT_LANDSCAPE = 2
 DMPAPER_A4 = 9
+DM_COPIES = 0x100
+DM_COLLATE = 0x8000
+DMCOLLATE_TRUE = 1
 # DEVMODEW の中の位置（バイト）
-_DM_SIZE, _DM_EXTRA, _DM_FIELDS, _DM_ORIENT, _DM_PAPER, _DM_COPIES = 68, 70, 72, 76, 78, 86
+_DM_FIELDS, _DM_ORIENT, _DM_PAPER, _DM_COPIES, _DM_COLLATE = 72, 76, 78, 86, 100
+_DM_MIN_SIZE = 104
 
 HORZRES, VERTRES, LOGPIXELSX, LOGPIXELSY = 8, 10, 88, 90
 PHYSICALWIDTH, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY = 110, 111, 112, 113
@@ -101,17 +117,9 @@ def _api():
     """Win32 API の関数を、引数の型を付けて用意する。"""
     from ctypes import wintypes
 
-    class PRINTDLGW(ctypes.Structure):
-        # commdlg.h は 32 ビット版だけ 1 バイト詰め
-        _pack_ = 1 if ctypes.sizeof(ctypes.c_void_p) == 4 else 8
-        _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND),
-                    ("hDevMode", ctypes.c_void_p), ("hDevNames", ctypes.c_void_p), ("hDC", wintypes.HDC),
-                    ("Flags", wintypes.DWORD), ("nFromPage", wintypes.WORD), ("nToPage", wintypes.WORD),
-                    ("nMinPage", wintypes.WORD), ("nMaxPage", wintypes.WORD), ("nCopies", wintypes.WORD),
-                    ("hInstance", wintypes.HINSTANCE), ("lCustData", wintypes.LPARAM),
-                    ("lpfnPrintHook", ctypes.c_void_p), ("lpfnSetupHook", ctypes.c_void_p),
-                    ("lpPrintTemplateName", wintypes.LPCWSTR), ("lpSetupTemplateName", wintypes.LPCWSTR),
-                    ("hPrintTemplate", ctypes.c_void_p), ("hSetupTemplate", ctypes.c_void_p)]
+    class PRINTER_INFO_4W(ctypes.Structure):
+        _fields_ = [("pPrinterName", wintypes.LPWSTR), ("pServerName", wintypes.LPWSTR),
+                    ("Attributes", wintypes.DWORD)]
 
     class DOCINFOW(ctypes.Structure):
         _fields_ = [("cbSize", ctypes.c_int), ("lpszDocName", wintypes.LPCWSTR), ("lpszOutput", wintypes.LPCWSTR),
@@ -128,19 +136,22 @@ def _api():
         pass
 
     api = API()
-    api.PRINTDLGW, api.DOCINFOW, api.BITMAPINFOHEADER, api.RECT = PRINTDLGW, DOCINFOW, BITMAPINFOHEADER, wintypes.RECT
-    comdlg32 = ctypes.WinDLL("comdlg32")
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.PRINTER_INFO_4W, api.DOCINFOW, api.BITMAPINFOHEADER, api.RECT = (PRINTER_INFO_4W, DOCINFOW,
+                                                                       BITMAPINFOHEADER, wintypes.RECT)
+    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     user32 = ctypes.WinDLL("user32")
-    comdlg32.PrintDlgW.argtypes = [ctypes.POINTER(PRINTDLGW)]
-    comdlg32.PrintDlgW.restype = wintypes.BOOL
-    comdlg32.CommDlgExtendedError.restype = wintypes.DWORD
-    for name, args, res in (("GlobalLock", [ctypes.c_void_p], ctypes.c_void_p),
-                            ("GlobalUnlock", [ctypes.c_void_p], wintypes.BOOL),
-                            ("GlobalSize", [ctypes.c_void_p], ctypes.c_size_t),
-                            ("GlobalFree", [ctypes.c_void_p], ctypes.c_void_p)):
-        fn = getattr(kernel32, name)
+    for name, args, res in (
+            ("EnumPrintersW", [wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                               ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
+            ("GetDefaultPrinterW", [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
+            ("OpenPrinterW", [wintypes.LPWSTR, ctypes.POINTER(wintypes.HANDLE), ctypes.c_void_p], wintypes.BOOL),
+            ("ClosePrinter", [wintypes.HANDLE], wintypes.BOOL),
+            ("DocumentPropertiesW", [wintypes.HWND, wintypes.HANDLE, wintypes.LPWSTR, ctypes.c_void_p,
+                                     ctypes.c_void_p, wintypes.DWORD], wintypes.LONG),
+            ("DeviceCapabilitiesW", [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.WORD, ctypes.c_void_p,
+                                     ctypes.c_void_p], ctypes.c_int)):
+        fn = getattr(winspool, name)
         fn.argtypes, fn.restype = args, res
     for name, args, res in (
             ("CreateDCW", [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p], wintypes.HDC),
@@ -170,103 +181,161 @@ def _api():
     user32.FillRect.restype = ctypes.c_int
     user32.FrameRect.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.HBRUSH]
     user32.FrameRect.restype = ctypes.c_int
-    api.comdlg32, api.kernel32, api.gdi32, api.user32 = comdlg32, kernel32, gdi32, user32
+    api.winspool, api.gdi32, api.user32 = winspool, gdi32, user32
     return api
 
 
 # ---------------------------------------------------------------- プリンターを選ぶ
 
-def _patch_devmode(api, handle, orientation: str) -> None:
-    """プリンターの設定を「A4・指定の向き」にしておく（画面で変えることもできる）。"""
-    ptr = api.kernel32.GlobalLock(handle)
-    if not ptr:
-        return
-    try:
-        fields = ctypes.c_uint32.from_address(ptr + _DM_FIELDS)
-        ctypes.c_int16.from_address(ptr + _DM_ORIENT).value = (
-            DMORIENT_LANDSCAPE if orientation == lay.LANDSCAPE else DMORIENT_PORTRAIT)
-        ctypes.c_int16.from_address(ptr + _DM_PAPER).value = DMPAPER_A4
-        fields.value = (fields.value | DM_ORIENTATION | DM_PAPERSIZE) & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)
-    finally:
-        api.kernel32.GlobalUnlock(handle)
-
-
-def _global_bytes(api, handle) -> bytes:
-    ptr = api.kernel32.GlobalLock(handle)
-    if not ptr:
-        raise PrintError("プリンターの設定を読み取れません")
-    try:
-        size = ctypes.c_uint16.from_address(ptr + _DM_SIZE).value + ctypes.c_uint16.from_address(ptr + _DM_EXTRA).value
-        size = min(size, api.kernel32.GlobalSize(handle)) or api.kernel32.GlobalSize(handle)
-        return ctypes.string_at(ptr, size)
-    finally:
-        api.kernel32.GlobalUnlock(handle)
-
-
-def _device_name(api, handle) -> str:
-    ptr = api.kernel32.GlobalLock(handle)
-    if not ptr:
-        raise PrintError("プリンター名を読み取れません")
-    try:
-        offset = ctypes.c_uint16.from_address(ptr + 2).value  # DEVNAMES.wDeviceOffset（文字数）
-        return ctypes.wstring_at(ptr + offset * 2)
-    finally:
-        api.kernel32.GlobalUnlock(handle)
+def patch_devmode(devmode: bytes, orientation: Optional[str] = None, a4: bool = False,
+                  copies: Optional[int] = None) -> bytes:
+    """プリンターの設定（DEVMODE）の向き・用紙・部数を書き換えた写しを返す。"""
+    buf = bytearray(devmode)
+    if len(buf) < _DM_MIN_SIZE:
+        return bytes(buf)
+    fields = struct.unpack_from("<I", buf, _DM_FIELDS)[0]
+    if orientation is not None:
+        struct.pack_into("<h", buf, _DM_ORIENT,
+                         DMORIENT_LANDSCAPE if orientation == lay.LANDSCAPE else DMORIENT_PORTRAIT)
+        fields |= DM_ORIENTATION
+    if a4:
+        struct.pack_into("<h", buf, _DM_PAPER, DMPAPER_A4)
+        fields = (fields | DM_PAPERSIZE) & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)
+    if copies is not None:
+        struct.pack_into("<h", buf, _DM_COPIES, max(1, min(copies, 9999)))
+        struct.pack_into("<h", buf, _DM_COLLATE, DMCOLLATE_TRUE)  # 1 部ずつまとめて出す
+        fields |= DM_COPIES | DM_COLLATE
+    struct.pack_into("<I", buf, _DM_FIELDS, fields)
+    return bytes(buf)
 
 
 def read_devmode(devmode: bytes):
     """(用紙番号, 向き, 部数) を DEVMODE から読む。"""
     if len(devmode) < _DM_COPIES + 2:
         return 0, lay.PORTRAIT, 1
-    import struct
-
     orient, paper = struct.unpack_from("<hh", devmode, _DM_ORIENT)
     copies = struct.unpack_from("<h", devmode, _DM_COPIES)[0]
     return paper, (lay.LANDSCAPE if orient == DMORIENT_LANDSCAPE else lay.PORTRAIT), max(1, copies)
 
 
-def choose_printer(owner_hwnd: int, pages: int, orientation: str) -> Optional[PrinterChoice]:
-    """プリンターの画面を出す。キャンセルされたら None。プリンターが無ければ NoPrinterError。"""
+def parse_pages(text: str, page_count: int) -> Tuple[int, int]:
+    """「2」「2-5」「2〜5」のようなページの指定を (はじめ, おわり) にする。範囲外は ValueError。"""
+    cleaned = text.replace("〜", "-").replace("～", "-").replace("ー", "-").replace("－", "-").replace(" ", "")
+    cleaned = cleaned.translate(str.maketrans("０１２３４５６７８９", "0123456789"))
+    parts = [p for p in cleaned.split("-")] if cleaned else []
+    if len(parts) == 1 and parts[0].isdigit():
+        first = last = int(parts[0])
+    elif len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+        first, last = int(parts[0]), int(parts[1])
+    else:
+        raise ValueError("ページは「2」や「2-5」のように入れてください")
+    if not 1 <= first <= last <= page_count:
+        raise ValueError(f"ページは 1〜{page_count} の間で入れてください")
+    return first, last
+
+
+def list_printers() -> List[PrinterInfo]:
+    """このパソコンのプリンター（ネットワークのプリンターも）。いつも使うプリンターが先頭。"""
+    from ctypes import wintypes
+
     api = _api()
-    pd = api.PRINTDLGW()
-    pd.lStructSize = ctypes.sizeof(api.PRINTDLGW)
-    pd.hwndOwner = owner_hwnd or None
-    pd.Flags = PD_RETURNDEFAULT
-    if not api.comdlg32.PrintDlgW(ctypes.byref(pd)):
-        code = api.comdlg32.CommDlgExtendedError()
-        if code in (PDERR_NODEFAULTPRN, PDERR_NODEVICES):
-            raise NoPrinterError("プリンターが設定されていません")
-        raise PrintError(f"プリンターの情報を取得できません（コード 0x{code:04X}）")
+    flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+    needed, count = wintypes.DWORD(), wintypes.DWORD()
+    api.winspool.EnumPrintersW(flags, None, 4, None, 0, ctypes.byref(needed), ctypes.byref(count))
+    names: List[str] = []
+    if needed.value:
+        buf = ctypes.create_string_buffer(needed.value)
+        if not api.winspool.EnumPrintersW(flags, None, 4, buf, needed.value, ctypes.byref(needed),
+                                          ctypes.byref(count)):
+            raise PrintError(f"プリンターの一覧を取得できません（エラー {ctypes.get_last_error()}）")
+        items = ctypes.cast(buf, ctypes.POINTER(api.PRINTER_INFO_4W))
+        names = [items[i].pPrinterName for i in range(count.value) if items[i].pPrinterName]
+    size = wintypes.DWORD(0)
+    api.winspool.GetDefaultPrinterW(None, ctypes.byref(size))
+    default = ""
+    if size.value:
+        text = ctypes.create_unicode_buffer(size.value)
+        if api.winspool.GetDefaultPrinterW(text, ctypes.byref(size)):
+            default = text.value
+    printers = [PrinterInfo(name, name == default) for name in names]
+    printers.sort(key=lambda p: (not p.is_default, p.is_pdf, p.name.casefold()))
+    logger.info("プリンター: %s", "、".join(p.label() for p in printers) or "なし",
+                extra={"event": {"type": "printers", "printers": [p.name for p in printers], "default": default}})
+    return printers
+
+
+def _document_properties(name: str, devmode_in: Optional[bytes], mode: int, owner_hwnd: int = 0):
+    """DocumentProperties を呼ぶ。戻り値は (結果, 新しい DEVMODE)。"""
+    from ctypes import wintypes
+
+    api = _api()
+    handle = wintypes.HANDLE()
+    if not api.winspool.OpenPrinterW(name, ctypes.byref(handle), None):
+        raise PrintError(f"プリンター「{name}」を開けません（エラー {ctypes.get_last_error()}）")
     try:
-        _patch_devmode(api, pd.hDevMode, orientation)
-        pd.Flags = PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION | PD_HIDEPRINTTOFILE | PD_NOCURRENTPAGE
-        pd.nMinPage, pd.nMaxPage = 1, max(1, pages)
-        pd.nFromPage, pd.nToPage = 1, max(1, pages)
-        pd.nCopies = 1
-        if not api.comdlg32.PrintDlgW(ctypes.byref(pd)):
-            code = api.comdlg32.CommDlgExtendedError()
-            if code == 0:
-                return None  # キャンセル
-            raise PrintError(f"プリンターの画面でエラーが起きました（コード 0x{code:04X}）")
-        if pd.hDC:
-            api.gdi32.DeleteDC(pd.hDC)  # 念のため（PD_RETURNDC は付けていない）
-        device = _device_name(api, pd.hDevNames)
-        devmode = _global_bytes(api, pd.hDevMode)
-        first, last = (pd.nFromPage, pd.nToPage) if pd.Flags & PD_PAGENUMS else (1, max(1, pages))
-        paper, orient, copies = read_devmode(devmode)
-        choice = PrinterChoice(device, devmode, max(1, first), min(max(1, pages), max(first, last)), copies,
-                               paper, orient)
-        logger.info("プリンターを選びました: %s（用紙 %s・%s・%d 部・%d〜%d ページ）", device,
-                    "A4" if paper == DMPAPER_A4 else f"番号 {paper}", "横" if orient == lay.LANDSCAPE else "縦",
-                    copies, choice.from_page, choice.to_page,
-                    extra={"event": {"type": "printer_chosen", "device": device, "paper": paper,
-                                     "orientation": orient, "copies": copies,
-                                     "pages": [choice.from_page, choice.to_page]}})
-        return choice
+        size = api.winspool.DocumentPropertiesW(None, handle, name, None, None, 0)
+        if size <= 0:
+            raise PrintError(f"プリンター「{name}」の設定を読み取れません")
+        out = ctypes.create_string_buffer(max(size, len(devmode_in or b"")))
+        source = ctypes.create_string_buffer(devmode_in, len(devmode_in)) if devmode_in else None
+        if source is not None:
+            mode |= DM_IN_BUFFER
+        result = api.winspool.DocumentPropertiesW(owner_hwnd or None, handle, name, out, source,
+                                                  mode | DM_OUT_BUFFER)
+        if result < 0:
+            raise PrintError(f"プリンター「{name}」の設定を読み取れません（{result}）")
+        return result, out.raw[:size]
     finally:
-        for handle in (pd.hDevMode, pd.hDevNames):
-            if handle:
-                api.kernel32.GlobalFree(handle)
+        api.winspool.ClosePrinter(handle)
+
+
+def printer_settings(name: str, orientation: str, devmode: Optional[bytes] = None) -> bytes:
+    """プリンターの設定（DEVMODE）。用紙は A4、向きはアプリの設定にそろえる。
+
+    devmode を渡すと（「プリンターの設定…」で変えたもの）、それを土台にする。
+    """
+    if devmode is None:
+        _, devmode = _document_properties(name, None, 0)
+        devmode = patch_devmode(devmode, orientation, a4=True)
+    else:
+        devmode = patch_devmode(devmode, orientation)
+    _, checked = _document_properties(name, devmode, 0)  # プリンターに合う形に直してもらう
+    return checked
+
+
+def edit_printer_settings(owner_hwnd: int, name: str, devmode: bytes) -> Optional[bytes]:
+    """プリンターのメーカーの設定画面（用紙トレイ・画質など）を出す。キャンセルなら None。"""
+    result, changed = _document_properties(name, devmode, DM_IN_PROMPT, owner_hwnd)
+    return changed if result == IDOK else None
+
+
+def max_copies(name: str, devmode: Optional[bytes] = None) -> int:
+    """プリンターが自分で刷れる部数の上限（1 なら、部数はアプリが繰り返して送る）。"""
+    api = _api()
+    source = ctypes.create_string_buffer(devmode, len(devmode)) if devmode else None
+    result = api.winspool.DeviceCapabilitiesW(name, None, DC_COPIES, None, source)
+    return max(1, result)
+
+
+def prepare(name: str, orientation: str, devmode: Optional[bytes], from_page: int, to_page: int, copies: int,
+            output: Optional[str] = None) -> PrinterChoice:
+    """印刷に使う設定をそろえる（別スレッドで呼んでよい。ネットワークのプリンターは少し時間がかかる）。"""
+    devmode = printer_settings(name, orientation, devmode)
+    repeat = 1
+    if copies > 1 and max_copies(name, devmode) >= copies:
+        devmode = patch_devmode(devmode, copies=copies)  # プリンターが部数分を刷る
+    else:
+        devmode = patch_devmode(devmode, copies=1)
+        repeat = copies  # アプリが同じページを繰り返して送る
+    paper, orient, _ = read_devmode(devmode)
+    logger.info("プリンターの設定: %s（用紙 %s・%s・%d 部%s・%d〜%d ページ%s）", name,
+                "A4" if paper == DMPAPER_A4 else f"番号 {paper}", "横" if orient == lay.LANDSCAPE else "縦",
+                copies, "（アプリが繰り返す）" if repeat > 1 else "", from_page, to_page,
+                f"・保存先 {output}" if output else "",
+                extra={"event": {"type": "printer_prepared", "device": name, "paper": paper, "orientation": orient,
+                                 "copies": copies, "repeat": repeat, "pages": [from_page, to_page],
+                                 "output": output}})
+    return PrinterChoice(name, devmode, from_page, to_page, copies, repeat, output)
 
 
 # ---------------------------------------------------------------- 描く
@@ -371,7 +440,8 @@ def print_photos(choice: PrinterChoice, photos: Sequence[PrintPhoto], settings: 
             outcome.notes.append(f"用紙が A4 ではありません（{paper_mm[0]:.0f}×{paper_mm[1]:.0f}mm）。"
                                  "その用紙に合わせて並べました")
         pages = plan_pages(photos, actual)
-        selected = [p for p in pages if choice.from_page <= p.number <= choice.to_page]
+        # プリンターが部数に対応していないときは、1 部ずつ（全部のページを）繰り返して送る
+        selected = [p for p in pages if choice.from_page <= p.number <= choice.to_page] * max(1, choice.repeat)
         total = sum(len(p.placed) for p in selected)
         logger.info("印刷開始: %s（%d dpi・用紙 %.0f×%.0fmm・%d ページ・%d 枚）", choice.device, dpi[0], *paper_mm,
                     len(selected), total, extra={"event": {
@@ -381,8 +451,9 @@ def print_photos(choice: PrinterChoice, photos: Sequence[PrintPhoto], settings: 
         info = api.DOCINFOW()
         info.cbSize = ctypes.sizeof(api.DOCINFOW)
         info.lpszDocName = "Photo Cleaner 写真の印刷"
+        info.lpszOutput = choice.output  # PDF の保存先（ふつうのプリンターでは None）
         if api.gdi32.StartDocW(hdc, ctypes.byref(info)) <= 0:
-            if ctypes.get_last_error() == ERROR_CANCELLED:  # PDF の保存先の画面でキャンセルされた
+            if ctypes.get_last_error() == ERROR_CANCELLED:  # プリンターの保存先の画面などでキャンセルされた
                 outcome.cancelled = True
                 return outcome
             raise PrintError(f"印刷を始められません（エラー {ctypes.get_last_error()}）")

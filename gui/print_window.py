@@ -41,8 +41,8 @@ class PrintWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
         super().__init__(parent)
         self.title("印刷（A4 に並べて印刷）")
-        self.geometry("1240x960")
-        self.minsize(1100, 900)
+        self.geometry("1240x990")
+        self.minsize(1100, 920)
         self.transient(parent)
 
         self.photos: List[job.PrintPhoto] = []
@@ -77,6 +77,12 @@ class PrintWindow(tk.Toplevel):
         self.var_page = tk.StringVar(value="")
         self.var_status = tk.StringVar(value="")
         self.var_preview = tk.StringVar(value="")
+        self.printers: List[win_printer.PrinterInfo] = []
+        self.printer_devmodes: Dict[str, bytes] = {}  # 「プリンターの設定…」で変えた設定（プリンターごと）
+        self.var_printer = tk.StringVar(value="プリンターを調べています…")
+        self.var_copies = tk.StringVar(value="1")
+        self.var_page_mode = tk.StringVar(value="all")
+        self.var_page_range = tk.StringVar(value="")
         self.preview_total = 0  # 表示中のページで、作っているプレビューの数
         self.preview_done = 0
 
@@ -86,6 +92,10 @@ class PrintWindow(tk.Toplevel):
         self.preview_thread = threading.Thread(target=self._preview_work, name="photo-cleaner-print-preview",
                                                daemon=True)
         self.preview_thread.start()
+        if win_printer.is_available():
+            threading.Thread(target=self._load_printers, name="photo-cleaner-printers", daemon=True).start()
+        else:
+            self.var_printer.set("（印刷は Windows でできます）")
         self.after(100, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._close)
         for var in (self.var_orientation, self.var_arrangement, self.var_fit, self.var_rotate, self.var_caption,
@@ -255,14 +265,32 @@ class PrintWindow(tk.Toplevel):
                                                                                    sticky="w")
         self.panel = ProgressPanel(bottom, status_var=self.var_status, wraplength=1150)
         self.panel.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Label(bottom, text="写真ファイルは読むだけで、書き換えません。PDFにしたいときは、"
-                               "プリンターの画面で「Microsoft Print to PDF」を選んでください。",
-                  style="Sub.TLabel").grid(row=4, column=0, sticky="sw", pady=(PAD, 0))
+        # プリンター・部数・ページ（Windows の印刷の画面は使わず、ここで選ぶ）
+        target = ttk.Frame(bottom)
+        target.grid(row=3, column=0, columnspan=2, sticky="w", pady=(PAD, 0))
+        ttk.Label(target, text="プリンター").pack(side="left")
+        self.printer_box = ttk.Combobox(target, textvariable=self.var_printer, state="disabled", width=42)
+        self.printer_box.pack(side="left", padx=(6, 0))
+        self.btn_printer_settings = ttk.Button(target, text="プリンターの設定…", command=self._edit_printer_settings)
+        self.btn_printer_settings.pack(side="left", padx=(6, 0))
+        ttk.Label(target, text="部数").pack(side="left", padx=(18, 0))
+        self.copies_box = ttk.Spinbox(target, from_=1, to=99, width=4, textvariable=self.var_copies, justify="right")
+        self.copies_box.pack(side="left", padx=(6, 0))
+        ttk.Label(target, text="ページ").pack(side="left", padx=(18, 0))
+        for value, text in (("all", "すべて"), ("current", "表示中のページ"), ("range", "指定")):
+            ttk.Radiobutton(target, text=text, value=value, variable=self.var_page_mode).pack(side="left", padx=(6, 0))
+        self.range_entry = ttk.Entry(target, textvariable=self.var_page_range, width=8)
+        self.range_entry.pack(side="left", padx=(4, 0))
+        self.range_entry.bind("<FocusIn>", lambda e: self.var_page_mode.set("range"))
+        ttk.Label(target, text="例 2-5", style="Sub.TLabel").pack(side="left", padx=(4, 0))
+        ttk.Label(bottom, text="写真ファイルは読むだけで、書き換えません。PDFにしたいときは、プリンターで"
+                               "「Microsoft Print to PDF」を選ぶと、保存先を聞きます。",
+                  style="Sub.TLabel").grid(row=4, column=0, sticky="sw", pady=(6, 0))
         actions = ttk.Frame(bottom)
         actions.grid(row=5, column=0, columnspan=2, sticky="e", pady=(4, 0))
         self.btn_issues = ttk.Button(actions, text="追加できなかった写真・エラー", command=self._show_issues)
         self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel)
-        self.btn_print = ttk.Button(actions, text="印刷…", style="Start.TButton", command=self._print)
+        self.btn_print = ttk.Button(actions, text="印刷する", style="Start.TButton", command=self._print)
         self.btn_issues.pack(side="left")
         self.btn_cancel.pack(side="left", padx=(8, 0))
         self.btn_print.pack(side="left", padx=(8, 0))
@@ -605,33 +633,109 @@ class PrintWindow(tk.Toplevel):
             self.events.put(("preview", generation, key, tag, origin, slot_rect, ppm))
 
     # ================================================================ 印刷
-    def _print(self) -> None:
-        if self._busy() or not self.pages:
-            return
-        if not win_printer.is_available():
-            messagebox.showinfo(APP_NAME, "印刷は Windows でできます。", parent=self)
-            return
-        settings = self.settings()
+    # ---------------------------------------------------------------- プリンター
+    def _load_printers(self) -> None:
         try:
-            choice = win_printer.choose_printer(int(self.wm_frame(), 16), len(self.pages), settings.orientation)
-        except win_printer.NoPrinterError:
-            messagebox.showwarning(APP_NAME, "プリンターが設定されていません。\nWindows の「設定」→「プリンターとスキャナー」で"
-                                             "プリンターを追加してください。", parent=self)
+            self.events.put(("printers", win_printer.list_printers(), None))
+        except Exception as exc:
+            self.events.put(("printers", [], exc))
+
+    def _on_printers(self, printers: List[win_printer.PrinterInfo], error) -> None:
+        self.printers = printers
+        if error is not None or not printers:
+            self.var_printer.set("プリンターがありません（Windows の設定で追加してください）")
+            if error is not None:
+                logger.warning("プリンターの一覧を取得できません: %s", error)
+        else:
+            self.printer_box.configure(values=[p.label() for p in printers], state="readonly")
+            self.var_printer.set(printers[0].label())
+        self._update_buttons()
+
+    def _printer(self) -> Optional[win_printer.PrinterInfo]:
+        return next((p for p in self.printers if p.label() == self.var_printer.get()), None)
+
+    def _edit_printer_settings(self) -> None:
+        """プリンターのメーカーの設定画面（用紙トレイ・画質など）を出す。"""
+        printer = self._printer()
+        if printer is None:
             return
+        orientation = self.var_orientation.get()
+        try:
+            devmode = win_printer.printer_settings(printer.name, orientation, self.printer_devmodes.get(printer.name))
+            changed = win_printer.edit_printer_settings(int(self.wm_frame(), 16), printer.name, devmode)
         except Exception as exc:
             from core.diagnostics import record_failure
 
-            issue = record_failure(logger, "", "印刷（プリンターの選択）", exc)
-            messagebox.showerror(APP_NAME, f"プリンターの画面を開けませんでした。\n[{issue.code}] {issue.message}",
+            issue = record_failure(logger, "", "印刷（プリンターの設定）", exc)
+            messagebox.showerror(APP_NAME, f"プリンターの設定を開けませんでした。\n[{issue.code}] {issue.message}",
                                  parent=self)
             return
-        if choice is None:
-            self.var_status.set("印刷を取りやめました。")
+        if changed is None:
+            return
+        self.printer_devmodes[printer.name] = changed
+        paper, new_orientation, _ = win_printer.read_devmode(changed)
+        notes = []
+        if new_orientation != orientation:
+            self.var_orientation.set(new_orientation)  # プレビューも向きに合わせて並べ直す
+            notes.append(f"用紙の向きを「{'横' if new_orientation == lay.LANDSCAPE else '縦'}」にしました")
+        if paper and paper != win_printer.DMPAPER_A4:
+            notes.append("用紙が A4 以外になっています（印刷のときは、その用紙に合わせて並べます）")
+        self.var_status.set(f"「{printer.name}」の設定を変えました。" + "　".join(notes))
+
+    def _pages_to_print(self):
+        mode = self.var_page_mode.get()
+        if mode == "current":
+            return self.page_index + 1, self.page_index + 1
+        if mode == "range":
+            return win_printer.parse_pages(self.var_page_range.get(), len(self.pages))
+        return 1, len(self.pages)
+
+    def _print(self) -> None:
+        if self._busy() or not self.pages:
+            return
+        printer = self._printer()
+        if printer is None:
+            messagebox.showinfo(APP_NAME, "プリンターを選んでください。", parent=self)
+            return
+        try:
+            first, last = self._pages_to_print()
+        except ValueError as exc:
+            messagebox.showwarning(APP_NAME, str(exc), parent=self)
+            return
+        try:
+            copies = int(self.var_copies.get())
+            if not 1 <= copies <= 99:
+                raise ValueError
+        except ValueError:
+            messagebox.showwarning(APP_NAME, "部数は 1〜99 で入れてください。", parent=self)
+            return
+        output = None
+        if printer.is_pdf:
+            output = filedialog.asksaveasfilename(
+                parent=self, title="PDF の保存先", defaultextension=".pdf", filetypes=[("PDF", "*.pdf")],
+                initialfile=f"写真_{time.strftime('%Y%m%d_%H%M%S')}.pdf")
+            if not output:
+                return
+        settings = self.settings()
+        pages = last - first + 1
+        enhance = en.MODE_NAMES.get(settings.enhance, "")
+        message = (f"「{printer.name}」で印刷します。\n\n"
+                   f"ページ：{first}〜{last}ページ（{pages}ページ）\n部数：{copies}部\n"
+                   f"用紙：A4 {'横' if settings.orientation == lay.LANDSCAPE else '縦'}\n加工：{enhance}")
+        if output:
+            message += f"\n保存先：{output}"
+        if not messagebox.askyesno(APP_NAME, message + "\n\nよろしいですか？", parent=self):
             return
         photos = list(self.photos)
-        self.panel.begin(make_stages([("print", "印刷", 1)]), f"「{choice.device}」へ送っています…")
-        self._run("print", lambda cancel, progress: win_printer.print_photos(
-            choice, photos, settings, cancel, lambda i, n, text: progress("print", i, n, text)))
+        devmode = self.printer_devmodes.get(printer.name)
+        self.panel.begin(make_stages([("print", "印刷", 1)]), f"「{printer.name}」へ送る準備をしています…")
+
+        def work(cancel, progress):
+            choice = win_printer.prepare(printer.name, settings.orientation, devmode, first, last, copies, output)
+            return win_printer.print_photos(choice, photos, settings, cancel,
+                                            lambda i, n, text: progress("print", i, n, text))
+
+        self._run("print", work)
 
     def _on_printed(self, outcome: win_printer.PrintOutcome) -> None:
         self.panel.end(completed=not outcome.cancelled)
@@ -730,6 +834,8 @@ class PrintWindow(tk.Toplevel):
                     self._update_buttons()
                     messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n実行ID：{issue.run_id}",
                                          parent=self)
+                elif kind == "printers":
+                    self._on_printers(event[1], event[2])
                 elif kind == "drop":
                     paths = [Path(p) for p in event[1] if p]
                     if paths:
@@ -747,8 +853,9 @@ class PrintWindow(tk.Toplevel):
         busy = self._busy()
         printing = busy and self.worker_kind == "print"
         has = bool(self.photos)
-        self.btn_print.configure(state="normal" if self.pages and not busy and win_printer.is_available()
-                                 else "disabled")
+        ready = bool(self.pages and not busy and self.printers)
+        self.btn_print.configure(state="normal" if ready else "disabled")
+        self.btn_printer_settings.configure(state="normal" if self.printers and not busy else "disabled")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         for button in (self.btn_files, self.btn_folder, self.btn_find):
             button.configure(state="disabled" if printing else "normal")

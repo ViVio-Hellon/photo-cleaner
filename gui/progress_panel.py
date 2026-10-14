@@ -39,6 +39,7 @@ class ProgressPanel(ttk.Frame):
     # ---------------------------------------------------------------- 始める・進める・終える
     def begin(self, stages: Optional[List[Stage]] = None, text: str = "") -> None:
         """stages を省略すると「全体の量が分からない」処理として、バーを往復させる。"""
+        self.bar.stop()  # 往復の動きが残っていると、% のバーが勝手に進んでしまう
         self.active = True
         self.tracker = ProgressTracker(stages or make_stages([("work", "", 1)]))
         self.pulsing = stages is None
@@ -75,8 +76,8 @@ class ProgressPanel(ttk.Frame):
             self.tracker.started = started  # 経過時間は最初から数える
 
     def end(self, text: Optional[str] = None, completed: bool = True) -> None:
+        self.bar.stop()
         if self.pulsing:
-            self.bar.stop()
             self.bar.configure(mode="determinate", maximum=1000)
         if completed:
             self.bar.configure(value=1000)
@@ -92,8 +93,7 @@ class ProgressPanel(ttk.Frame):
         self.pulsing = False
 
     def reset(self, text: str = "") -> None:
-        if self.pulsing:
-            self.bar.stop()
+        self.bar.stop()
         self.bar.configure(mode="determinate", maximum=1000, value=0)
         self.var_percent.set("")
         self.var_time.set("")
