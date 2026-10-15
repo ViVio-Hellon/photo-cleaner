@@ -93,7 +93,9 @@ def load_for_print(placed: Placed, settings: lay.PrintSettings, dpi, step=None) 
     if step:
         step(0.4, f"「{name}」の加工をしています")
     report = (lambda done, total: step(0.4 + 0.5 * done / total, f"「{name}」の加工をしています")) if step else None
-    return en.enhance(image, settings.enhance, progress=report, strength=settings.enhance_level)
+    sw, sh = (photo.size[1], photo.size[0]) if placed.rotate else photo.size
+    scale = max(size[0] / max(1, sw), size[1] / max(1, sh))  # 元の写真から何倍に拡大したか（滑らかに用）
+    return en.enhance(image, settings.enhance, progress=report, strength=settings.enhance_level, scale=scale)
 
 
 class RasterPainter:

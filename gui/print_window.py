@@ -941,6 +941,10 @@ class EnhanceSampleWindow(tk.Toplevel):
         self.var_mode = var_mode
         self.var_level = var_level
         self.levels_by_strength = {}  # 鮮明の明るさの範囲（強さごとに測る）
+        self.thresholds = {}  # ざらつきとみなす差（加工・強さごとに、写真全体から測る）
+        self.scale = 1.0  # 元の写真から何倍に拡大したか（滑らかに用）
+        size = placed.photo.size
+        self.photo_size = (size[1], size[0]) if placed.rotate else size  # 回したあとの元の写真の大きさ
         self.base: Optional[rs.Raster] = None  # 印刷の大きさまで拡大した写真の、真ん中の部分
         self.native: Optional[rs.Raster] = None  # 元の細かさ（印刷で 300dpi を超えない）
         self.full: Optional[rs.Raster] = None  # 印刷の細かさまで拡大したもの（滑らかに用）
@@ -1018,28 +1022,40 @@ class EnhanceSampleWindow(tk.Toplevel):
         self.panel.end("読み込み終わりました。")
         self.panel.grid_remove()
         _, self.native, self.full, self.levels, self.rect = event
+        sw, sh = self.photo_size
+        self.scale = max(self.full.width / max(1, sw), self.full.height / max(1, sh))
         self.base = self.full
         self._redraw()
 
     def _view(self, mode: str) -> rs.Raster:
         """表示する部分（印刷の細かさでの真ん中あたり）を、mode の加工をして作る。"""
         native, full, (x, y, w, h) = self.native, self.full, self.rect
+        level = self.var_level.get()
         if mode == en.SMOOTH:
-            return en.enhance(rs.crop(full, x, y, w, h), mode, strength=self.var_level.get())
+            if "smooth" not in self.thresholds:  # ざらつきは写真全体で測る（表示する部分だけで測らない）
+                self.thresholds["smooth"] = en.auto_threshold(full, mode)
+            return en.enhance(rs.crop(full, x, y, w, h), mode, strength=level, scale=self.scale,
+                              threshold=self.thresholds["smooth"])
         nw, nh = native.width, native.height
         # 元の細かさの写真のうち、表示する部分（＋ぼかしが参照する周り）だけを加工する
-        sx0 = max(0, x * nw // full.width - 8)
-        sy0 = max(0, y * nh // full.height - 8)
-        sx1 = min(nw, (x + w) * nw // full.width + 9)
-        sy1 = min(nh, (y + h) * nh // full.height + 9)
+        margin = 20  # 加工が周りの画素を参照する分
+        sx0 = max(0, x * nw // full.width - margin)
+        sy0 = max(0, y * nh // full.height - margin)
+        sx1 = min(nw, (x + w) * nw // full.width + margin + 1)
+        sy1 = min(nh, (y + h) * nh // full.height + margin + 1)
         part = rs.crop(native, sx0, sy0, sx1 - sx0, sy1 - sy0)
-        level = self.var_level.get()
         levels = None
+        key = (mode, level)
+        if key not in self.thresholds:  # 明るさの範囲・ざらつきは、写真全体から測る（表示する部分だけで測らない）
+            whole = native
+            if mode == en.CLEAR:
+                levels = en.measure_levels(native, max_gain=en.max_gain_for(level))
+                whole = en.apply_levels(native, levels or ((0, 255),) * 3, en.gamma_for(level))
+                self.levels_by_strength[level] = levels
+            self.thresholds[key] = en.auto_threshold(whole, mode)
         if mode == en.CLEAR:
-            if level not in self.levels_by_strength:  # 写真全体から測る（表示する部分だけで測らない）
-                self.levels_by_strength[level] = en.measure_levels(native, max_gain=en.max_gain_for(level))
             levels = self.levels_by_strength[level]
-        part = en.enhance(part, mode, levels, strength=level)
+        part = en.enhance(part, mode, levels, strength=level, threshold=self.thresholds[key])
         return _nearest_view(part, (sx0, sy0), (nw, nh), (full.width, full.height), self.rect)
 
     def _redraw(self) -> None:

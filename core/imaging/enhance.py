@@ -1,7 +1,7 @@
 """文字や細部をくっきりさせる加工（印刷用）。標準ライブラリだけで動く。
 
     なし     … 加工しない
-    シャープ … 輪郭を少し強める（アンシャープマスク、半径小）
+    シャープ … 細かい輪郭を中心に強める（アンシャープマスク、3 つの広さ）
     鮮明     … 明るさの幅を広げ（薄い文字を濃く・紙を白く）、ざらつきを軽くならしてから輪郭を強める
     強く     … ざらつきを軽くならしてから、広い範囲で輪郭を大きく強める（ぼやけた写真・遠くの文字）
     滑らかに … ギザギザ（ピクセル化した文字）をならしてから、輪郭を軽く整える
@@ -39,7 +39,7 @@ MODES = [
 MODE_NAMES = dict(MODES)
 DESCRIPTIONS = {
     NONE: "加工しません。",
-    SHARP: "輪郭を少し強めます。少しぼやけた写真・文字に。",
+    SHARP: "細かい輪郭を強めます。少しぼやけた写真・文字に。",
     CLEAR: "薄い文字を濃く・紙を白くしてから輪郭を強めます。かすれた書類・ホワイトボードに。",
     STRONG: "輪郭を大きく強めます。ぼやけた写真・遠くの文字に（色や明るさは変えません）。",
     SMOOTH: "ギザギザ（ピクセル化した文字）をならしてから、輪郭を軽く整えます。",
@@ -50,17 +50,33 @@ LEVELS = (1, 2, 3, 4, 5)
 DEFAULT_LEVEL = 3
 LEVEL_NAMES = {1: "とても弱く", 2: "弱く", 3: "ふつう", 4: "強めに", 5: "とても強く"}
 
-# アンシャープマスクの強さ（1/16 単位。16 = 1.0 倍）。強さ 1〜5 の順
-_AMOUNTS = {
-    SHARP: (5, 8, 12, 17, 23),
-    CLEAR: (10, 17, 24, 34, 46),
-    STRONG: (18, 31, 44, 62, 84),
-    SMOOTH: (14, 11, 8, 8, 6),  # 滑らかには、強いほど輪郭の戻しを弱くして、よりならす
-}
-_AMOUNT = {mode: amounts[DEFAULT_LEVEL - 1] for mode, amounts in _AMOUNTS.items()}
-# 鮮明で明るさの幅を広げる上限（倍）。強さ 1〜5 の順
-_MAX_GAIN = (1.8, 2.4, 3.0, 3.5, 4.0)
-_PAD = 6  # 画像の端に付け足す画素（ぼかしが端の外を参照するため）
+# 強さ（1/16 単位。16 = 1.0 倍）。強さ 1〜5 の順。1 と 5 で 4〜5 倍ちがう
+# シャープ：細かいぼかし（3×3）・少し広いぼかし（5×5）・広いぼかし（5×5 を 2 回）との差で輪郭を強める
+_SHARP_FINE = (12, 18, 24, 30, 36)
+_SHARP_WIDE = (8, 14, 20, 28, 36)
+_SHARP_WIDER = (4, 10, 16, 24, 34)
+# 強く：ざらつきを軽くならしてから、広いぼかし（5×5 を 2 回）・もっと広い平均（8×8・16×16）との差で、
+# ぼやけた輪郭を大きく強める（広い平均との差は、ぼやけて薄くなった文字の濃さを戻す）
+_STRONG_WIDE = (18, 26, 34, 42, 48)
+_STRONG_WIDER = (12, 18, 24, 32, 38)
+_STRONG_LOCAL = (6, 10, 16, 22, 30)
+# 鮮明：明るさの幅を広げ、中間の明るさを暗くして（文字を太く濃く）から、輪郭と、背景のむら（16×16 の平均との差）を整え、
+# 最後に白に近い所を白にする（紙を白く）
+_CLEAR_WIDE = (10, 16, 22, 30, 40)
+_CLEAR_LOCAL = (8, 12, 18, 26, 36)
+_MAX_GAIN = (2.0, 2.5, 3.0, 3.5, 4.0)  # 明るさの幅を広げる上限（倍）
+_GAMMA = (1.0, 1.15, 1.3, 1.5, 1.75)  # 中間の明るさを暗くする度合い（1.0 は変えない）
+_WHITE = (250, 238, 226, 212, 198)  # これ以上の明るさは白にする
+# 滑らかに：拡大でできたぼやけた階段をならし（回数）、拡大の倍率に合った広さの平均（と、その半分の広さの平均）
+# との差で、輪郭を滑らかなまま締める
+_SMOOTH_PASSES = (1, 1, 2, 2, 3)
+_SMOOTH_TIGHTEN = (4, 16, 32, 48, 64)
+_SMOOTH_TIGHTEN_HALF = (2, 10, 22, 34, 46)
+# ざらつきとみなす差の下限（実際は写真ごとにざらつきの大きさを測って決める。auto_threshold）
+_THRESHOLD = {SHARP: 2, STRONG: 3, CLEAR: 4, SMOOTH: 0}
+# ざらつきの何倍までを強めないか。
+# 強く・鮮明は先にざらつきを軽くならしているので、ざらつきは半分ほどになっている
+_GRAIN_FACTOR = {SHARP: 2.0, STRONG: 1.5, CLEAR: 1.5, SMOOTH: 1.0}
 _W = 16  # レーン 1 つのビット数
 BAND_ROWS = 256
 
@@ -131,10 +147,35 @@ class _Lanes:
         over = (((pos + self.const(0x8000 - 256)) >> 15) & ones) * 0xFFFF  # 256 以上のレーン
         return (pos & (self.full ^ over)) | (self.const(255) & over)
 
-    def unsharp(self, c: int, blurred: int, amount: int) -> int:
-        """c + amount/16 × (c − ぼかし)。マイナスにならないよう 16×amount を足した値を返す。"""
-        t = c * (16 + amount) + self.const(256 * amount) - blurred * amount
-        return self.shr(t + self.const(8), 4)
+    def box(self, x: int, n: int) -> int:
+        """n × n の平均（n は 2 の累乗）。足し算を倍々に重ねて、少ない計算で広い範囲を平均する。"""
+        bits = n.bit_length() - 1
+        h, width = x, 1
+        while width < n:  # h[i] = x[i−n+1] + … + x[i]
+            h = h + self.left(h, width * self.px)
+            width *= 2
+        h = self.shr(h + self.const(n // 2), bits) >> (n // 2 * self.px)  # 平均して、真ん中にそろえる
+        v, width = h, 1
+        while width < n:
+            v = v + self.left(v, width * self.row)
+            width *= 2
+        return self.shr(v + self.const(n // 2), bits) >> (n // 2 * self.row)
+
+    def unsharp(self, c: int, terms, threshold: int = 0) -> int:
+        """c + Σ amount/16 × (c − ぼかし)。ただし差が threshold 以下（ざらつき）の分は強めない。
+
+        terms は (ぼかした画像, amount) の並び。マイナスにならないよう 16×Σamount を足した値を返す。
+        """
+        total = sum(amount for _, amount in terms)
+        k = self.const(256)
+        t = c * 16 + self.const(256 * total)
+        minus = 0
+        for blurred, amount in terms:
+            up = self.clamp(c + k - blurred, 256 + threshold)  # max(c − ぼかし − threshold, 0)
+            down = self.clamp(blurred + k - c, 256 + threshold)  # max(ぼかし − c − threshold, 0)
+            t = t + up * amount
+            minus = minus + down * amount
+        return self.shr(t - minus + self.const(8), 4)
 
 
 def _spread(data: bytes) -> int:
@@ -152,36 +193,82 @@ def clamp_level(level: int) -> int:
     return min(max(int(level), LEVELS[0]), LEVELS[-1])
 
 
-def amount_for(mode: str, level: int = DEFAULT_LEVEL) -> int:
-    return _AMOUNTS[mode][clamp_level(level) - 1]
-
-
 def max_gain_for(level: int = DEFAULT_LEVEL) -> float:
     return _MAX_GAIN[clamp_level(level) - 1]
 
 
-def _pipeline(mode: str, level: int = DEFAULT_LEVEL) -> Callable[[_Lanes, int], Tuple[int, int]]:
-    amount = amount_for(mode, level)
-    level = clamp_level(level)
+def gamma_for(level: int = DEFAULT_LEVEL) -> float:
+    return _GAMMA[clamp_level(level) - 1]
+
+
+def estimate_grain(r: Raster) -> float:
+    """写真のざらつきの大きさ（明るさの標準偏差のおおよそ）。
+
+    緑の値と、左右の平均との差を間引いて集め、その中央値から見積もる。文字や輪郭の
+    ある所は全体の一部なので、中央値はざらつきだけの大きさに近くなる。
+    """
+    w, h = r.width, r.height
+    if w < 3 or h < 1:
+        return 0.0
+    step = max(1, (w * h) // 40_000)
+    diffs = []
+    data = r.data
+    for index in range(0, w * h, step):
+        x = index % w
+        if 0 < x < w - 1:
+            p = index * 4 + 1
+            diffs.append(abs(2 * data[p] - data[p - 4] - data[p + 4]))
+    if not diffs:
+        return 0.0
+    diffs.sort()
+    # |c − (左+右)/2| の中央値は、ざらつきの標準偏差の約 0.83 倍（2 倍した値で集めている）
+    return diffs[len(diffs) // 2] / 2 / 0.83
+
+
+def auto_threshold(r: Raster, mode: str) -> int:
+    """この差より小さいものはざらつきとみなし、強めない（ざらつきの大きさに応じて。下限あり・上限 40）。"""
+    return max(_THRESHOLD.get(mode, 0), min(40, round(_GRAIN_FACTOR.get(mode, 1.0) * estimate_grain(r))))
+
+
+def smooth_box(scale: float) -> int:
+    """滑らかにで使う平均の広さ（拡大の倍率の 2 倍ほど。2 の累乗で 4〜32）。"""
+    target = max(4.0, min(32.0, 2.0 * max(1.0, scale)))
+    return min((4, 8, 16, 32), key=lambda n: abs(n - target))
+
+
+def _pipeline(mode: str, level: int = DEFAULT_LEVEL, scale: float = 1.0, threshold: Optional[int] = None):
+    """(加工の手順, 端に付け足す画素数) を返す。手順は (レーン道具, 画像) → (結果, 引く値)。"""
+    i = clamp_level(level) - 1
+    threshold = _THRESHOLD[mode] if threshold is None else threshold
+
+    def finish(k: _Lanes, c: int, terms):
+        return k.unsharp(c, terms, threshold), 16 * sum(a for _, a in terms)
+
     if mode == SHARP:
-        return lambda k, x: (k.unsharp(x, k.blur3(x), amount), 16 * amount)
-    if mode in (CLEAR, STRONG):
-        def wide(k: _Lanes, x: int):
-            # ざらつきを先に軽くならしてから、広めのぼかし（5×5 を 2 回）との差で輪郭を強める。
-            # ぼやけた文字の輪郭は数画素に広がっているので、狭いぼかしでは輪郭よりざらつきが強まる
+        def sharp(k: _Lanes, x: int):
+            wide = k.blur5(x)
+            return finish(k, x, [(k.blur3(x), _SHARP_FINE[i]), (wide, _SHARP_WIDE[i]),
+                                 (k.blur5(wide), _SHARP_WIDER[i])])
+        return sharp, 6
+    if mode == STRONG:
+        def strong(k: _Lanes, x: int):
+            s = k.blur3(x)  # ざらつきを軽くならす（輪郭は後で強めるので、ぼけは残らない）
+            return finish(k, s, [(k.blur5(k.blur5(s)), _STRONG_WIDE[i]), (k.box(s, 8), _STRONG_WIDER[i]),
+                                 (k.box(s, 16), _STRONG_LOCAL[i])])
+        return strong, 14
+    if mode == CLEAR:
+        def clear(k: _Lanes, x: int):
             s = k.blur3(x)
-            return k.unsharp(s, k.blur5(k.blur5(s)), amount), 16 * amount
-        return wide
+            return finish(k, s, [(k.blur5(k.blur5(s)), _CLEAR_WIDE[i]), (k.box(s, 16), _CLEAR_LOCAL[i])])
+        return clear, 14
+    n = smooth_box(scale)
 
     def smooth(k: _Lanes, x: int):
-        # 強さ 1〜3 はならし 1 回、4 は 2 回、5 は広めのならしを足す
-        s = k.blur3(x)
-        if level >= 4:
+        s = x
+        for _ in range(_SMOOTH_PASSES[i]):
             s = k.blur3(s)
-        if level >= 5:
-            s = k.blur5(s)
-        return k.unsharp(s, k.blur3(s), amount), 16 * amount
-    return smooth
+        return finish(k, s, [(k.box(s, n), _SMOOTH_TIGHTEN[i]), (k.box(s, n // 2), _SMOOTH_TIGHTEN_HALF[i])])
+    return smooth, n // 2 + 6
 
 
 # ---------------------------------------------------------------- 明るさの幅（鮮明）
@@ -229,11 +316,12 @@ def measure_levels(r: Raster, clip: float = 0.005, max_gain: float = 3.0) -> Opt
     return tuple((max(0, h - span), max(h, 1)) for h in highs)
 
 
-def apply_levels(r: Raster, levels: Levels) -> Raster:
+def apply_levels(r: Raster, levels: Levels, gamma: float = 1.0) -> Raster:
+    """明るさの幅を広げる。gamma が 1 より大きいと、中間の明るさを暗くする（白と黒はそのまま）。"""
     out = bytearray(r.data)
     for channel, (low, high) in enumerate(levels):
         span = max(1, high - low)
-        table = bytes(min(255, max(0, round((v - low) * 255 / span))) for v in range(256))
+        table = bytes(round(min(1.0, max(0.0, (v - low) / span)) ** gamma * 255) for v in range(256))
         out[channel::4] = r.data[channel::4].translate(table)
     return Raster(r.width, r.height, bytes(out))
 
@@ -242,39 +330,46 @@ def apply_levels(r: Raster, levels: Levels) -> Raster:
 
 def enhance(r: Raster, mode: str, levels: Optional[Levels] = None,
             band_rows: int = BAND_ROWS, progress: Optional[Callable[[int, int], None]] = None,
-            strength: int = DEFAULT_LEVEL) -> Raster:
+            strength: int = DEFAULT_LEVEL, scale: float = 1.0, threshold: Optional[int] = None) -> Raster:
     """画像を加工する。strength は強さ 1〜5（3 がふつう）。
 
-    levels は「鮮明」の明るさの範囲（省略時はこの画像から、強さに合った上限で測る）。
+    levels    … 「鮮明」の明るさの範囲（省略時はこの画像から、強さに合った上限で測る）
+    scale     … 「滑らかに」で、元の画像から何倍に拡大したか（ならす広さを合わせる）
+    threshold … ざらつきとみなす差（省略時はこの画像のざらつきを測って決める）
     """
-    if mode not in _AMOUNTS or r.width == 0 or r.height == 0:
+    if mode not in _THRESHOLD or r.width == 0 or r.height == 0:
         return r
     if mode == CLEAR:
         levels = levels if levels is not None else measure_levels(r, max_gain=max_gain_for(strength))
-        if levels is not None:
-            r = apply_levels(r, levels)
-    run = _pipeline(mode, strength)
+        if levels is not None or gamma_for(strength) != 1.0:
+            r = apply_levels(r, levels or ((0, 255),) * 3, gamma_for(strength))
+    if threshold is None:
+        threshold = auto_threshold(r, mode)
+    run, pad = _pipeline(mode, strength, scale, threshold)
     w, h = r.width, r.height
     stride = w * 4
     rows = [r.data[y * stride:(y + 1) * stride] for y in range(h)]
-    padded_w = w + 2 * _PAD
+    padded_w = w + 2 * pad
     pw = padded_w * 4
     out = []
     tools: Dict[int, _Lanes] = {}
     for y0 in range(0, h, max(1, band_rows)):
         y1 = min(h, y0 + max(1, band_rows))
-        picks = [min(h - 1, max(0, y)) for y in range(y0 - _PAD, y1 + _PAD)]
-        band = b"".join(rows[i][:4] * _PAD + rows[i] + rows[i][-4:] * _PAD for i in picks)
+        picks = [min(h - 1, max(0, y)) for y in range(y0 - pad, y1 + pad)]
+        band = b"".join(rows[i][:4] * pad + rows[i] + rows[i][-4:] * pad for i in picks)
         if len(band) not in tools:  # 同じ大きさの帯では、定数を使い回す
             tools[len(band)] = _Lanes(len(band), pw)
         lanes = tools[len(band)]
         value, offset = run(lanes, _spread(band))
         result = _gather(lanes, value, offset)
-        for i in range(_PAD, _PAD + (y1 - y0)):
-            start = i * pw + _PAD * 4
+        for i in range(pad, pad + (y1 - y0)):
+            start = i * pw + pad * 4
             out.append(result[start:start + stride])
         if progress:
             progress(y1, h)  # 加工し終えた行数
     data = bytearray(b"".join(out))
+    if mode == CLEAR:  # 白に近い所を白にする（紙を白く）
+        white = _WHITE[clamp_level(strength) - 1]
+        data = bytearray(data.translate(bytes(min(255, round(v * 255 / white)) for v in range(256))))
     data[3::4] = r.data[3::4]  # 透明度はそのまま
     return Raster(w, h, bytes(data))

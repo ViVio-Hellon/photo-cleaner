@@ -38,45 +38,79 @@ def blur(p, taps, shift):
              for x in range(len(p[0]))] for y in range(len(p))]
 
 
-def unsharp(c, b, amount):
-    return [[min(255, max(0, ((cv * (16 + amount) + 256 * amount - bv * amount + 8) >> 4) - 16 * amount))
-             for cv, bv in zip(cr, br)] for cr, br in zip(c, b)]
+def box(p, n):
+    """n × n の平均（速い方法と同じ、真ん中のそろえ方・丸め方）。"""
+    bits = n.bit_length() - 1
+    h = [[(sum(at(p, x + n // 2 - k, y) for k in range(n)) + n // 2) >> bits
+          for x in range(len(p[0]))] for y in range(len(p))]
+    return [[(sum(at(h, x, y + n // 2 - k) for k in range(n)) + n // 2) >> bits
+             for x in range(len(p[0]))] for y in range(len(p))]
 
 
-def padded(p, n=en._PAD):
+def unsharp(c, terms, threshold):
+    """c + Σ amount/16 × (c − ぼかし)。差が threshold 以下の分は強めない。"""
+    total = sum(a for _, a in terms)
+    out = []
+    for y, row in enumerate(c):
+        line = []
+        for x, cv in enumerate(row):
+            t, minus = 16 * cv + 256 * total, 0
+            for b, a in terms:
+                t += a * max(cv - b[y][x] - threshold, 0)
+                minus += a * max(b[y][x] - cv - threshold, 0)
+            line.append(min(255, max(0, ((t - minus + 8) >> 4) - 16 * total)))
+        out.append(line)
+    return out
+
+
+def padded(p, n):
     """端の画素を繰り返して、周りに n 画素ずつ付け足す（速い方法と同じ端の扱い）。"""
     return [[at(p, x, y) for x in range(-n, len(p[0]) + n)] for y in range(-n, len(p) + n)]
 
 
-def crop(p, n=en._PAD):
+def crop(p, n):
     return [row[n:-n] for row in p[n:-n]]
 
 
-def reference(r, mode, level=3):
+B3, B5 = ((1, 2, 1), 2), ((1, 4, 6, 4, 1), 4)
+
+
+def reference(r, mode, level=3, scale=1.0, threshold=None):
+    i = level - 1
+    _, pad = en._pipeline(mode, level, scale)
+    threshold = en.auto_threshold(r, mode) if threshold is None else threshold
     out = []
     for index, p in enumerate(planes(r)):
         if index == 3:
             out.append(p)
             continue
-        p = padded(p)
-        amount = en.amount_for(mode, level)
+        p = padded(p, pad)
         if mode == en.SHARP:
-            result = unsharp(p, blur(p, (1, 2, 1), 2), amount)
-        elif mode in (en.STRONG, en.CLEAR):
-            s = blur(p, (1, 2, 1), 2)
-            result = unsharp(s, blur(blur(s, (1, 4, 6, 4, 1), 4), (1, 4, 6, 4, 1), 4), amount)
+            wide = blur(p, *B5)
+            terms = [(blur(p, *B3), en._SHARP_FINE[i]), (wide, en._SHARP_WIDE[i]),
+                     (blur(wide, *B5), en._SHARP_WIDER[i])]
+        elif mode == en.STRONG:
+            p = blur(p, *B3)
+            terms = [(blur(blur(p, *B5), *B5), en._STRONG_WIDE[i]), (box(p, 8), en._STRONG_WIDER[i]),
+                     (box(p, 16), en._STRONG_LOCAL[i])]
+        elif mode == en.CLEAR:
+            p = blur(p, *B3)
+            terms = [(blur(blur(p, *B5), *B5), en._CLEAR_WIDE[i]), (box(p, 16), en._CLEAR_LOCAL[i])]
         else:
-            s = blur(p, (1, 2, 1), 2)
-            if level >= 4:
-                s = blur(s, (1, 2, 1), 2)
-            if level >= 5:
-                s = blur(s, (1, 4, 6, 4, 1), 4)
-            result = unsharp(s, blur(s, (1, 2, 1), 2), amount)
-        out.append(crop(result))
+            for _ in range(en._SMOOTH_PASSES[i]):
+                p = blur(p, *B3)
+            n = en.smooth_box(scale)
+            terms = [(box(p, n), en._SMOOTH_TIGHTEN[i]), (box(p, n // 2), en._SMOOTH_TIGHTEN_HALF[i])]
+        out.append(crop(unsharp(p, terms, threshold), pad))
     data = bytearray()
     for y in range(r.height):
         for x in range(r.width):
             data += bytes(out[c][y][x] for c in range(4))
+    if mode == en.CLEAR:  # 白に近い所を白にする
+        white = en._WHITE[i]
+        for k in range(len(data)):
+            if k % 4 != 3:
+                data[k] = min(255, round(data[k] * 255 / white))
     return bytes(data)
 
 
@@ -89,10 +123,17 @@ class EnhanceTest(unittest.TestCase):
 
     def test_every_strength_matches(self):
         image = make(15, 11, seed=7)
-        for mode in (en.SHARP, en.STRONG, en.SMOOTH):
+        levels = ((30, 220), (35, 225), (40, 230))
+        for mode in (en.SHARP, en.STRONG, en.CLEAR, en.SMOOTH):
             for level in en.LEVELS:
                 with self.subTest(mode=mode, level=level):
-                    self.assertEqual(en.enhance(image, mode, strength=level).data, reference(image, mode, level))
+                    source = en.apply_levels(image, levels, en.gamma_for(level)) if mode == en.CLEAR else image
+                    self.assertEqual(en.enhance(image, mode, levels=levels, strength=level).data,
+                                     reference(source, mode, level))
+        for scale in (1.0, 3.0, 9.0):  # 滑らかには、拡大の倍率でならす広さが変わる
+            with self.subTest(scale=scale):
+                self.assertEqual(en.enhance(image, en.SMOOTH, scale=scale).data,
+                                 reference(image, en.SMOOTH, 3, scale))
 
     def test_stronger_means_more(self):
         # ぼやけた輪郭：強さを上げるほど、暗い側はより暗く・明るい側はより明るくなる
@@ -103,14 +144,61 @@ class EnhanceTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(dark, sorted(dark, reverse=True))
                 self.assertGreater(dark[0], dark[-1])
-        # 滑らかには、強さを上げるほど細かなでこぼこ（ギザギザ・ざらつき）がならされる
-        noisy = make(24, 24, seed=3)
+        # 滑らかには、強さを上げるほど、拡大でぼやけた輪郭（ゆるい坂）が締まって急になる
+        ramp = [20] * 16 + [20 + 235 * k // 12 for k in range(13)] + [255] * 16
+        soft = Raster(len(ramp), 4, b"".join(bytes((v, v, v, 255)) for _ in range(4) for v in ramp))
+        steep = []
+        for lv in en.LEVELS:
+            out = en.enhance(soft, en.SMOOTH, strength=lv, scale=4.0)
+            line = [out.data[(len(ramp) + x) * 4] for x in range(len(ramp))]
+            steep.append(max(abs(a - b) for a, b in zip(line, line[1:])))
+        self.assertEqual(steep, sorted(steep))
+        self.assertGreater(steep[-1], steep[0] * 2)
 
-        def roughness(r):
-            return sum(abs(r.data[i] - r.data[i + 4]) for i in range(0, len(r.data) - 4, 4))
-        rough = [roughness(en.enhance(noisy, en.SMOOTH, strength=lv)) for lv in en.LEVELS]
-        self.assertEqual(rough, sorted(rough, reverse=True))
-        self.assertLess(rough[-1], rough[0] / 2)
+    def test_steps_are_clearly_different(self):
+        # ぼやけた薄い輪郭で、強さ 1 と 5 の効き方が 3 倍以上ちがう（－／＋の違いが目に見える）
+        # （濃い輪郭だと強いほうが 0・255 で頭打ちになり、倍率を比べられない）
+        row = [100] * 12 + [115, 130, 145] + [160] * 12
+        image = Raster(len(row), 6, b"".join(bytes((v, v, v, 255)) for _ in range(6) for v in row))
+        for mode in (en.SHARP, en.STRONG):
+            change = []
+            for lv in en.LEVELS:
+                out = en.enhance(image, mode, strength=lv)
+                line = [out.data[(2 * len(row) + x) * 4] for x in range(len(row))]
+                change.append(sum(abs(a - b) for a, b in zip(line, row)))
+            with self.subTest(mode=mode):
+                self.assertEqual(change, sorted(change))
+                self.assertGreater(change[-1], change[0] * 3)
+
+    def test_grain_is_not_amplified(self):
+        # ±2 の細かなざらつきは強めない（強めるのは本当の輪郭だけ）
+        rng = random.Random(9)
+        values = [128 + rng.choice((-2, -1, 0, 1, 2)) for _ in range(40 * 40)]
+        grainy = Raster(40, 40, b"".join(bytes((v, v, v, 255)) for v in values))
+        out = en.enhance(grainy, en.STRONG, strength=5)
+
+        def spread(r):
+            return max(r.data[0::4]) - min(r.data[0::4])
+        self.assertLessEqual(spread(out), spread(grainy) + 2)
+
+    def test_grain_is_measured(self):
+        # ざらつきの大きさを測り、それに合わせて「強めない差」を決める
+        rng = random.Random(3)
+
+        def noisy(sigma):
+            values = [max(0, min(255, round(rng.gauss(128, sigma)))) for _ in range(80 * 60)]
+            return Raster(80, 60, b"".join(bytes((v, v, v, 255)) for v in values))
+        flat = Raster(80, 60, bytes((128, 128, 128, 255)) * 4800)
+        self.assertEqual(en.estimate_grain(flat), 0.0)
+        self.assertAlmostEqual(en.estimate_grain(noisy(6)), 6, delta=1.5)
+        self.assertGreater(en.estimate_grain(noisy(12)), en.estimate_grain(noisy(4)))
+        self.assertEqual(en.auto_threshold(flat, en.CLEAR), 4)  # ざらつきがなくても下限は残す
+        self.assertGreater(en.auto_threshold(noisy(10), en.STRONG), en.auto_threshold(noisy(3), en.STRONG))
+        self.assertLessEqual(en.auto_threshold(noisy(60), en.STRONG), 40)  # 上限で、輪郭まで消さない
+        self.assertEqual(en.estimate_grain(Raster(2, 2, bytes(16))), 0.0)  # 小さすぎる写真
+
+    def test_smooth_box_follows_scale(self):
+        self.assertEqual([en.smooth_box(s) for s in (1, 2, 4, 8, 16, 40)], [4, 4, 8, 16, 32, 32])
 
     def test_levels_follow_strength(self):
         self.assertEqual([en.max_gain_for(lv) for lv in en.LEVELS], sorted(en.max_gain_for(lv) for lv in en.LEVELS))
@@ -124,8 +212,16 @@ class EnhanceTest(unittest.TestCase):
     def test_clear_is_levels_then_sharpen(self):
         image = make(19, 13, seed=4)
         levels = ((40, 200), (40, 190), (40, 210))
-        stretched = en.apply_levels(image, levels)
+        stretched = en.apply_levels(image, levels, en.gamma_for(3))
         self.assertEqual(en.enhance(image, en.CLEAR, levels=levels).data, reference(stretched, en.CLEAR))
+
+    def test_gamma_darkens_middle_only(self):
+        gray = Raster(3, 1, bytes((0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255)))
+        out = en.apply_levels(gray, ((0, 255),) * 3, 1.5)
+        self.assertEqual(out.data[0], 0)
+        self.assertLess(out.data[4], 128)  # 中間は暗く（文字が濃く・太く見える）
+        self.assertEqual(out.data[8], 255)  # 紙の白はそのまま
+        self.assertEqual([en.gamma_for(lv) for lv in en.LEVELS], sorted(en.gamma_for(lv) for lv in en.LEVELS))
 
     def test_bands_give_same_result(self):
         image = make(31, 29, seed=2)
