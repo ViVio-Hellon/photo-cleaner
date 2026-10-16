@@ -378,6 +378,43 @@ def mark_clean_exit() -> None:
     log_writer.flush(5.0)
 
 
+def mark_forced_exit(reason: str) -> str:
+    """処理が止まらないため、強制的に終える前に呼ぶ。出来事（番号つき）に残し、書き終えるのを待つ。
+
+    起動中の印は消す（次の起動で「正常に終了しませんでした」と二重に知らせない。理由はここで残す）。
+    戻り値は出来事の番号。
+    """
+    event = event_log.failure(f"処理が止まらないため、強制的に終了しました（{reason}）", label="強制終了",
+                              stage="終了", remedy="止まらなかった処理（それまでの経過）を確かめてください。"
+                                                 "元の写真は変わっていません（書きかけの一時ファイル .~名前.partial が"
+                                                 "残ることがあります）。")
+    logging.getLogger("photo_cleaner").warning("処理が止まらないため、強制的に終了します: %s（番号 %s）", reason,
+                                               event.get("id", ""), extra={"event_id": event.get("id") or None})
+    folder = _state["local"] or _state["dir"]
+    if folder is not None:
+        try:
+            (folder / _marker_name()).unlink()
+        except OSError:
+            pass
+    log_writer.flush(5.0)
+    return str(event.get("id", ""))
+
+
+def release_files() -> None:
+    """起動に失敗したとき：アプリのフォルダの中で開いたままのファイルを閉じる（理由を出しているあいだも、
+    アプリのフォルダを消したり置き換えたりできるように）。ログは書き終えてから閉じる。
+
+    起動中の印も消す（失敗はもう記録したので、次の起動で「正常に終了しませんでした」と二重に知らせない）。
+    """
+    folder = _state["local"] or _state["dir"]
+    if folder is not None:
+        try:
+            (folder / _marker_name()).unlink()
+        except OSError:
+            pass
+    shutdown_logging()
+
+
 def _write_marker(folder: Path, activity: str) -> None:
     data = {"pid": os.getpid(), "started": getattr(_write_marker, "started", None) or
             datetime.now().isoformat(timespec="seconds"), "activity": activity,

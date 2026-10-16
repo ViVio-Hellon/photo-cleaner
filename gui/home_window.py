@@ -11,6 +11,7 @@ start.bat のアイコンやこの画面に写真を落としたときは、預�
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import tkinter as tk
@@ -23,10 +24,12 @@ from config import APP_NAME, APP_VERSION, Settings
 from core.diagnostics import record_failure
 from gui.main_window import CleanerWindow, configure_fonts, configure_styles
 from gui.settings_dialog import SettingsDialog
+from gui.stop_wait import StopWait
 from gui.win_dnd import FileDropTarget
 from utils import event_log
 from utils.file_utils import describe_error, open_in_explorer
-from utils.logging_utils import current_log_dir, local_log_dir, note_activity, resolve_log_dir, setup_logging
+from utils.logging_utils import (current_log_dir, local_log_dir, mark_forced_exit, note_activity, resolve_log_dir,
+                                 setup_logging)
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,8 @@ class HomeWindow:
         self.windows: Dict[str, object] = {}
         self.pending: List[Path] = []  # 機能を選ぶまで預かっている写真・フォルダ
         self.closing = False
+        self.stop_wait = StopWait()
+        self.asking = False  # 強制的に終えるか聞いているところ
         self.var_pending = tk.StringVar(value="")
         self.var_open_errors = tk.StringVar(value="")
         self.event_window = None
@@ -193,6 +198,9 @@ class HomeWindow:
         return working
 
     def _on_close(self) -> None:
+        if self.closing:  # 止めている途中でもう一度「終了」：待たずに、強制的に終えるか聞く
+            self._ask_force()
+            return
         working = self._working()
         if working:
             if not messagebox.askyesno(APP_NAME, "処理中の画面があります。中止して終了しますか？\n"
@@ -201,22 +209,78 @@ class HomeWindow:
             for window in working:
                 window.stop_work()
             self.closing = True
+            event_log.operation("終了を押した（処理中の画面を止めて終了）", screen=event_log.SCREEN_HOME)
             for button in self.tile_buttons.values():
                 button.configure(state="disabled")
+            self.stop_wait.start()
             self._wait_and_close()
             return
         self._quit()
 
     def _wait_and_close(self) -> None:
-        """途中で止めると写真の書き込みが半端になるので、処理が止まるのを待ってから終える。"""
-        if self._working():
+        """途中で止めると写真の書き込みが半端になるので、処理が止まるのを待ってから終える。
+
+        ただし待ち続けない。止まらなければ（届かない共有フォルダ・応答しないプリンターなど）、
+        STOP_WAIT_SECONDS ごとに、強制的に終えるかを聞く（gui/stop_wait.py）。
+        """
+        if self.asking:  # 聞いている最中は、画面を閉じない（答えを待つ）
             self.root.after(200, self._wait_and_close)
             return
-        self._quit()
+        if not self._working():
+            self._quit()
+            return
+        self.root.title(f"{APP_NAME} — 処理が止まるのを待っています（{self.stop_wait.waited():.0f} 秒）")
+        if self.stop_wait.should_ask():
+            self._ask_force()
+        try:
+            self.root.after(200, self._wait_and_close)
+        except tk.TclError:  # 聞いているあいだに止まって、閉じた
+            pass
+
+    def _window_name(self, window) -> str:
+        try:
+            return window.root.title() if isinstance(window, CleanerWindow) else window.title()
+        except tk.TclError:
+            return "処理中の画面"
+
+    def _ask_force(self) -> None:
+        if self.asking:
+            return
+        working = self._working()
+        if not working:
+            self._quit()
+            return
+        names = "・".join(self._window_name(w) for w in working)
+        self.asking = True
+        try:
+            force = messagebox.askyesno(
+                APP_NAME, f"「{names}」の処理が、{self.stop_wait.waited():.0f} 秒たっても止まりません。\n"
+                          "（届かない共有フォルダ・抜けかけた SD カード・応答しないプリンターなどを待っている"
+                          "かもしれません）\n\n強制的に終了しますか？\n"
+                          "・元の写真は変わりません（書きかけの一時ファイル .~名前.partial が残ることがあります）\n"
+                          "・印刷中だったときは、途中までのページが出ることがあります\n\n"
+                          "「いいえ」を選ぶと、もう少し待ちます。", icon="warning", parent=self.root)
+        finally:
+            self.asking = False
+        if not self._working():  # 聞いているあいだに止まった
+            self._quit()
+            return
+        if force:
+            self._force_quit(names)
+        else:
+            self.stop_wait.wait_more()
+
+    def _force_quit(self, names: str) -> None:
+        """止まらない処理を残したまま、Python ごと終える（画面も裏のスレッドも残さない）。"""
+        mark_forced_exit(f"止まらなかった画面：{names}（{self.stop_wait.waited():.0f} 秒待った）")
+        os._exit(3)
 
     def _quit(self) -> None:
         self.drop_target.disable()
-        self.root.destroy()
+        try:
+            self.root.destroy()
+        except tk.TclError:  # もう閉じている
+            pass
 
     # ================================================================ 設定・ログ
     def _open_settings(self) -> None:
@@ -302,8 +366,16 @@ class HomeWindow:
 def run(settings: Settings, log_dir: Path, initial_sources: Optional[List[Path]] = None,
         previous_exit: Optional[str] = None, on_ready: Optional[Callable[[HomeWindow], None]] = None) -> None:
     root = tk.Tk()
-    configure_fonts(root)
-    home = HomeWindow(root, settings, log_dir, initial_sources, previous_exit)
+    try:
+        configure_fonts(root)
+        home = HomeWindow(root, settings, log_dir, initial_sources, previous_exit)
+    except BaseException:
+        # 組み立ての途中で失敗したら、作りかけの画面を残さない（理由は呼び出し元が出す）
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass
+        raise
     if on_ready:
         on_ready(home)
     root.mainloop()
