@@ -28,6 +28,7 @@ from core import drives, photo_finder
 from gui.progress import make_stages
 from gui.progress_panel import ProgressPanel
 from gui.thumbnail import PreviewImage, load_preview, shrink_factor
+from utils import event_log
 from utils.file_utils import format_size, open_file
 
 logger = logging.getLogger(__name__)
@@ -270,6 +271,7 @@ class PhotoFinderWindow(tk.Toplevel):
         return self.scan_thread is not None and self.scan_thread.is_alive()
 
     def _start_scan(self, place: drives.Place) -> None:
+        event_log.operation(f"写真を探す：{place.path}", screen=event_log.SCREEN_FINDER)
         self.scan_cancel.set()  # 前の検索を止める（結果は世代で見分けて捨てる）
         self.scan_generation += 1
         generation = self.scan_generation

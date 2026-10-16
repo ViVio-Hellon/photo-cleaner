@@ -81,26 +81,23 @@ class LoggingTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name) / "ログ"
 
+        self.local = Path(self.tmp.name) / "この PC"
+
     def tearDown(self):
-        root = logging.getLogger()
-        for handler in list(lu._state["handlers"]):
-            root.removeHandler(handler)
-            handler.close()
-        lu._state["handlers"] = []
-        if lu._state["crash_file"] is not None:
-            import faulthandler
-            faulthandler.disable()
-            lu._state["crash_file"].close()
-            lu._state["crash_file"] = None
+        lu.shutdown_logging()
         self.tmp.cleanup()
 
+    def setup(self, folder):
+        return lu.setup_logging(folder, local_dir=self.local)
+
     def read_jsonl(self, folder: Path):
+        lu.flush_logs()
         files = list(folder.glob("photo_cleaner_*.jsonl"))
         self.assertEqual(len(files), 1)
         return [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
 
     def test_logs_go_to_configured_folder_with_run_id(self):
-        folder = lu.setup_logging(self.dir)
+        folder = self.setup(self.dir)
         self.assertEqual(folder, self.dir)
         logger = logging.getLogger("photo_cleaner.test")
         with lu.run_context("process") as run_id:
@@ -113,25 +110,25 @@ class LoggingTest(unittest.TestCase):
         self.assertEqual(failed[0]["code"], "E104")
         self.assertEqual(failed[0]["context"], {"size": 123})
         self.assertTrue(failed[0]["whys"])
-        text = next(folder.glob("photo_cleaner_*.log")).read_text(encoding="utf-8")
+        text = next(folder.glob(f"photo_cleaner_*_{lu.terminal_tag()}.log")).read_text(encoding="utf-8")
         self.assertIn(f"[{run_id}]", text)
         self.assertIn("[E104]", text)
         self.assertIn("なぜ:", text)
 
     def test_reconfigure_switches_folder(self):
-        lu.setup_logging(self.dir)
+        self.setup(self.dir)
         other = Path(self.tmp.name) / "別の場所"
-        lu.setup_logging(other)
+        self.setup(other)
         logging.getLogger("photo_cleaner.test").info("切り替え後")
+        lu.flush_logs()
         self.assertIn("切り替え後", next(other.glob("photo_cleaner_*.log")).read_text(encoding="utf-8"))
         self.assertEqual(lu.current_log_dir(), other)
 
     def test_unwritable_folder_falls_back(self):
         blocker = Path(self.tmp.name) / "file"
         blocker.write_text("x")
-        with mock.patch.object(lu, "fallback_log_dir", return_value=Path(self.tmp.name) / "fallback"):
-            folder = lu.setup_logging(blocker / "logs")  # ファイルの下にはフォルダを作れない
-        self.assertEqual(folder, Path(self.tmp.name) / "fallback")
+        folder = self.setup(blocker / "logs")  # ファイルの下にはフォルダを作れない
+        self.assertEqual(folder, self.local)  # この PC の中のフォルダ（逃げ先）に書く
 
     def test_resolve_log_dir(self):
         app = Path(self.tmp.name)
@@ -160,15 +157,17 @@ class LoggingTest(unittest.TestCase):
         self.assertTrue(mine.exists())  # このツールが作ったもの以外は消さない
 
     def test_previous_abnormal_exit_is_detected(self):
-        folder = lu.setup_logging(self.dir)
-        self.assertIsNone(lu.check_previous_run(folder))
+        self.setup(self.dir)
+        self.assertIsNone(lu.check_previous_run())
         lu.note_activity("GPS 削除: C:/写真/IMG_0001.HEIC")
         # 正常終了しないまま、次に起動した
-        message = lu.check_previous_run(folder)
+        message = lu.check_previous_run()
         self.assertIn("正常に終了しませんでした", message)
         self.assertIn("IMG_0001.HEIC", message)
+        self.assertRegex(message, r"番号：E\d{4}-\d{4}-[0-9A-Z]{3}")
+        self.assertTrue((self.local / f"running_{lu.terminal_tag()}.json").exists())  # 印はこの PC の中
         lu.mark_clean_exit()
-        self.assertIsNone(lu.check_previous_run(folder))
+        self.assertIsNone(lu.check_previous_run())
 
 
 if __name__ == "__main__":

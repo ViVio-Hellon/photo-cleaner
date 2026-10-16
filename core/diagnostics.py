@@ -231,13 +231,32 @@ def record_failure(logger: logging.Logger, path: Union[str, Path], stage: str, e
                       remedy=diag.remedy, exception=diag.exception, run_id=current_run_id(),
                       time=datetime.now().isoformat(timespec="seconds"),
                       symptom=f"{stage}に失敗" + (f"（{symptom}）" if symptom else ""))
+    # 出来事として残し（番号を付ける）、画面・ログ・CSV に同じ番号を出す
+    issue.event_id = _event(issue, exc, logger.name, diag.title)
     event = {"type": "file_failed", "stage": stage, "path": str(path), "symptom": issue.symptom,
              **diag.as_event(), "whys": issue.whys, "context": context or {}}
     unexpected = diag.code == "E999"
     logger.log(logging.ERROR if level == ERROR else logging.WARNING,
-               "[%s] %sに失敗: %s — %s ／ なぜ: %s", diag.code, stage, path, message, " → ".join(issue.whys),
-               exc_info=(type(exc), exc, exc.__traceback__) if unexpected else None, extra={"event": event})
+               "[%s] %sに失敗: %s — %s ／ なぜ: %s ／ 番号 %s", diag.code, stage, path, message,
+               " → ".join(issue.whys), issue.event_id,
+               exc_info=(type(exc), exc, exc.__traceback__) if unexpected else None,
+               extra={"event": event, "event_id": issue.event_id})
     return issue
+
+
+def _event(issue: FileIssue, exc: Optional[BaseException], logger_name: str, title: str = "") -> str:
+    """エラー・警告を出来事として残し、その番号を返す（記録できなくても処理は止めない）。"""
+    from utils import event_log, event_rules
+
+    try:
+        kind = event_rules.KIND_ERROR if issue.level == ERROR else event_rules.KIND_WARN
+        record = event_log.failure(issue.message, exc, kind=kind, label=issue.symptom or issue.stage,
+                                   code=issue.code, title=title or CATALOG.get(issue.code, ("",))[0],
+                                   stage=issue.stage, path=issue.path, whys=list(issue.whys),
+                                   remedy=issue.remedy, logger=logger_name)
+        return str(record.get("id", ""))
+    except Exception:
+        return ""
 
 
 def record_notice(logger: logging.Logger, path: Union[str, Path], stage: str, message: str,
@@ -247,14 +266,16 @@ def record_notice(logger: logging.Logger, path: Union[str, Path], stage: str, me
 
     issue = FileIssue(str(path), stage, message, level, code=code, run_id=current_run_id(),
                       time=datetime.now().isoformat(timespec="seconds"))
+    if level != SKIPPED:  # 対象外は出来事にしない（数が多く、なぜなぜの対象でもない）
+        issue.event_id = _event(issue, None, logger.name)
     logger.log(logging.DEBUG if level == SKIPPED else logging.WARNING if level == WARNING else logging.ERROR,
                "[%s] %s: %s — %s", code, stage, path, message,
                extra={"event": {"type": "file_notice", "stage": stage, "path": str(path), "code": code,
-                                "level": level, "message": message}})
+                                "level": level, "message": message}, "event_id": issue.event_id or None})
     return issue
 
 
-WHY_SHEET_COLUMNS = ["No", "発生日時", "実行ID", "段階", "ファイル", "エラーコード", "分類", "現象",
+WHY_SHEET_COLUMNS = ["No", "番号", "発生日時", "実行ID", "段階", "ファイル", "エラーコード", "分類", "現象",
                      "なぜ1", "なぜ2", "なぜ3", "なぜ4", "なぜ5", "対処の目安", "真の原因（記入）", "再発防止策（記入）",
                      "技術情報"]
 
@@ -265,10 +286,11 @@ def write_why_sheet(issues: List[FileIssue], folder: Path, run_id: str = "") -> 
     なぜ1〜5 には分かっている範囲の原因を入れ、残りと「真の原因」「再発防止策」は人が記入する。
     """
     from utils.file_utils import unique_path
+    from utils.logging_utils import terminal_tag
 
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = unique_path(folder / f"なぜなぜ分析_{stamp}.csv")
+    path = unique_path(folder / f"なぜなぜ分析_{stamp}_{terminal_tag()}.csv")
     errors = [i for i in issues if i.level == ERROR]
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
@@ -276,7 +298,7 @@ def write_why_sheet(issues: List[FileIssue], folder: Path, run_id: str = "") -> 
         for number, issue in enumerate(errors, start=1):
             whys = (list(issue.whys) + [""] * MAX_WHYS)[:MAX_WHYS]
             title = CATALOG.get(issue.code, ("",))[0]
-            writer.writerow([number, issue.time, issue.run_id or run_id, issue.stage, issue.path, issue.code, title,
+            writer.writerow([number, issue.event_id, issue.time, issue.run_id or run_id, issue.stage, issue.path, issue.code, title,
                              issue.symptom or f"{issue.stage}に失敗", *whys, issue.remedy, "", "",
                              issue.exception])
     logging.getLogger(__name__).info("なぜなぜ分析シートを保存しました: %s（%d 件）", path, len(errors))

@@ -23,6 +23,7 @@ from gui.progress import format_duration, make_stages
 from gui.progress_panel import ProgressPanel
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import Cancelled, describe_error, format_size, open_file, open_in_explorer
+from utils import event_log
 from utils.logging_utils import current_log_dir, run_context
 
 logger = logging.getLogger(__name__)
@@ -491,6 +492,8 @@ class ConvertWindow(tk.Toplevel):
         return issues
 
     def _run(self, kind: str, func) -> None:
+        event_log.operation({"collect": "画像を集める", "convert": "変換を始める"}.get(kind, kind),
+                            screen=event_log.SCREEN_CONVERT)
         self.cancel_event = threading.Event()
         cancel, events = self.cancel_event, self.events
         self.worker_kind = kind
@@ -541,6 +544,7 @@ class ConvertWindow(tk.Toplevel):
     def _cancel(self) -> None:
         if self._busy():
             logger.info("変換の中止ボタンが押されました（%s）", self.worker_kind)
+            event_log.operation("中止を押した", screen=event_log.SCREEN_CONVERT)
             self.cancel_event.set()
             self.var_status.set("中止しています…（変換中の 1 枚が終わるまでお待ちください）")
 
@@ -578,7 +582,8 @@ class ConvertWindow(tk.Toplevel):
                     issue = event[2]
                     self.panel.end(f"止まりました：[{issue.code}] {issue.message}", completed=False)
                     self._update_buttons()
-                    messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n実行ID：{issue.run_id}",
+                    messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n{issue.number_text}\n"
+                                                   f"実行ID：{issue.run_id}",
                                          parent=self)
                 elif kind == "drop":
                     paths = [Path(p) for p in event[1] if p]
@@ -619,7 +624,8 @@ class ConvertWindow(tk.Toplevel):
             title = CATALOG.get(issue.code, ("",))[0]
             whys = "\n".join(f"なぜ{n}：{w}" for n, w in enumerate(issue.whys[:3], start=1))
             messagebox.showerror(APP_NAME, f"変換できませんでした。\n\n[{issue.code}] {title}\n{whys}\n\n"
-                                           f"対処：{issue.remedy}\n\n実行ID：{issue.run_id}", parent=self)
+                                           f"対処：{issue.remedy}\n\n{issue.number_text}\n実行ID：{issue.run_id}",
+                                 parent=self)
 
     # ================================================================ その他
     def _show_issues(self) -> None:

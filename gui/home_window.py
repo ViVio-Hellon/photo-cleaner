@@ -11,6 +11,8 @@ start.bat のアイコンやこの画面に写真を落としたときは、預�
 from __future__ import annotations
 
 import logging
+import re
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -22,12 +24,15 @@ from core.diagnostics import record_failure
 from gui.main_window import CleanerWindow, configure_fonts, configure_styles
 from gui.settings_dialog import SettingsDialog
 from gui.win_dnd import FileDropTarget
+from utils import event_log
 from utils.file_utils import describe_error, open_in_explorer
-from utils.logging_utils import current_log_dir, note_activity, resolve_log_dir, setup_logging
+from utils.logging_utils import current_log_dir, local_log_dir, note_activity, resolve_log_dir, setup_logging
 
 logger = logging.getLogger(__name__)
 
 PAD = 12
+OPEN_ERROR_DAYS = 7  # メニューに出す「まだなぜなぜを済ませていないエラー」を数える日数
+COUNT_INTERVAL_MS = 10 * 60 * 1000  # 数え直す間隔（ほかの PC のエラーも並ぶので）
 PRINT, CONVERT, CLEAN = "print", "convert", "clean"
 FUNCTIONS = [
     (PRINT, "印刷", "選んだ写真をA4に並べて印刷します（1〜20枚・L判・2L判など）。PDFにもできます。"),
@@ -46,6 +51,8 @@ class HomeWindow:
         self.pending: List[Path] = []  # 機能を選ぶまで預かっている写真・フォルダ
         self.closing = False
         self.var_pending = tk.StringVar(value="")
+        self.var_open_errors = tk.StringVar(value="")
+        self.event_window = None
 
         configure_styles(root)
         self._build()
@@ -57,13 +64,14 @@ class HomeWindow:
             self._hold(list(initial), "起動時の指定")
         if previous_exit:
             root.after(600, lambda: self._notify_previous_exit(previous_exit))
+        root.after(1500, self._count_open_errors)
 
     # ================================================================ 画面
     def _build(self) -> None:
         root = self.root
         root.title(f"{APP_NAME} {APP_VERSION}")
-        root.geometry("680x600")
-        root.minsize(600, 560)
+        root.geometry("680x650")
+        root.minsize(600, 610)
         outer = ttk.Frame(root, padding=PAD * 2)
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
@@ -98,11 +106,16 @@ class HomeWindow:
         footer = ttk.Frame(outer)
         footer.grid(row=7, column=0, sticky="ew")
         footer.columnconfigure(0, weight=1)
-        ttk.Label(footer, text=f"バージョン {APP_VERSION}", style="Sub.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Button(footer, text="設定", command=self._open_settings).grid(row=0, column=1)
+        ttk.Style(self.root).configure("Alert.TLabel", foreground="#b00020")
+        errors = ttk.Frame(footer)
+        errors.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 8))
+        ttk.Button(errors, text="エラーの記録（なぜなぜ）", command=self.open_event_log).pack(side="left")
+        ttk.Label(errors, textvariable=self.var_open_errors, style="Alert.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(footer, text=f"バージョン {APP_VERSION}", style="Sub.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Button(footer, text="設定", command=self._open_settings).grid(row=1, column=1)
         ttk.Button(footer, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).grid(
-            row=0, column=2, padx=(6, 0))
-        ttk.Button(footer, text="終了", command=self._on_close).grid(row=0, column=3, padx=(6, 0))
+            row=1, column=2, padx=(6, 0))
+        ttk.Button(footer, text="終了", command=self._on_close).grid(row=1, column=3, padx=(6, 0))
 
     def _enable_drop(self) -> None:
         if self.drop_target.enable():
@@ -117,6 +130,7 @@ class HomeWindow:
     def _hold(self, paths: List[Path], how: str) -> None:
         known = {str(p) for p in self.pending}
         self.pending.extend(p for p in paths if str(p) not in known)
+        event_log.operation(f"写真を預かった（{how}・{len(paths):,}件）", screen=event_log.SCREEN_HOME)
         logger.info("写真を預かりました（%s）: %d 件", how, len(paths),
                     extra={"event": {"type": "home_hold", "how": how, "paths": [str(p) for p in paths]}})
         self.var_pending.set(f"写真・フォルダを{len(self.pending):,}件預かっています。\n使う機能のボタンを押すと渡します。")
@@ -154,6 +168,8 @@ class HomeWindow:
                 window.add_paths(paths, "メニューから")
             return
         logger.info("機能を開きました: %s（預かっていた写真 %d 件）", key, len(paths))
+        title = next((t for k, t, _ in FUNCTIONS if k == key), key)
+        event_log.operation(f"「{title}」を開いた", screen=event_log.SCREEN_HOME)
         note_activity(f"画面: {key}")
         if key == PRINT:
             from gui.print_window import PrintWindow
@@ -207,26 +223,73 @@ class HomeWindow:
         SettingsDialog(self.root, self.settings, self.log_dir, self._on_settings_saved)
 
     def _on_settings_saved(self, settings: Settings) -> None:
+        event_log.operation("設定を保存した", screen=event_log.SCREEN_HOME)
         self.settings = settings
         self.log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
-                                     settings.log_keep_days)
+                                     settings.log_keep_days, local_log_dir(config.app_dir()), config.APP_VERSION)
         note_activity("待機中")
         message = f"設定を保存しました。\n\nログの保存先：{self.log_dir}"
         if current_log_dir() != resolve_log_dir(settings.log_folder, config.app_dir()):
-            message += "\n（指定のフォルダに書き込めないため、別の場所を使っています）"
+            message += "\n（指定のフォルダに書き込めないため、この PC の中のフォルダを使っています）"
+        self._count_open_errors(again=False)
         if self._alive(CLEAN) is not None:
             message += "\n\n重複削除・GPS/EXIF削除の画面には、次に開いたときから反映されます。"
         messagebox.showinfo(APP_NAME, message, parent=self.root)
 
     def _notify_previous_exit(self, message: str) -> None:
-        if messagebox.askyesno(APP_NAME, f"{message}\n\n原因を調べるため、ログフォルダを開きますか？\n"
-                                         f"（crash.log と photo_cleaner_日付.log に記録があります）",
-                               parent=self.root):
-            self._open_folder(self.log_dir)
+        found = re.search(r"番号：(\S+)", message)
+        if messagebox.askyesno(APP_NAME, f"{message}\n\n原因を調べるため、「エラーの記録（なぜなぜ）」で"
+                                         "この記録を開きますか？", parent=self.root):
+            self.open_event_log(found.group(1) if found else "")
+
+    # ================================================================ エラーの記録（なぜなぜ）
+    def open_event_log(self, find_id: str = "") -> None:
+        from gui.event_log_window import EventLogWindow
+
+        event_log.operation("「エラーの記録（なぜなぜ）」を開いた", screen=event_log.SCREEN_HOME)
+        if self.event_window is not None:
+            try:
+                if self.event_window.winfo_exists():
+                    self.event_window.deiconify()
+                    self.event_window.lift()
+                    if find_id:
+                        self.event_window.var_text.set(find_id)
+                        self.event_window._search()
+                    return
+            except tk.TclError:
+                pass
+        self.event_window = EventLogWindow(self.root, on_changed=lambda: self._count_open_errors(again=False),
+                                           find_id=find_id)
+
+    def _count_open_errors(self, again: bool = True) -> None:
+        """まだなぜなぜを済ませていないエラーの数を、裏で数えてメニューに出す（共有フォルダを読むので）。"""
+        result: List[int] = []
+
+        def work() -> None:
+            try:
+                result.append(event_log.open_errors(OPEN_ERROR_DAYS))
+            except Exception:
+                result.append(0)
+
+        def show() -> None:  # 画面は画面のスレッドから変える
+            if not result:
+                self.root.after(300, show)
+                return
+            count = result[0]
+            self.var_open_errors.set(f"なぜなぜが済んでいないエラー {count:,} 件（{OPEN_ERROR_DAYS} 日・全 PC）"
+                                     if count else "")
+
+        threading.Thread(target=work, name="photo-cleaner-open-errors", daemon=True).start()
+        self.root.after(300, show)
+        if again:
+            try:
+                self.root.after(COUNT_INTERVAL_MS, self._count_open_errors)
+            except tk.TclError:
+                pass
 
     def _on_ui_error(self, exc_type, exc, tb) -> None:
         issue = record_failure(logger, "", "画面の操作", exc, symptom="画面の操作中にエラーが起きました")
-        messagebox.showerror(APP_NAME, f"エラーが発生しました。\n\n[{issue.code}] {issue.message}\n\n"
+        messagebox.showerror(APP_NAME, f"エラーが発生しました。\n\n[{issue.code}] {issue.message}\n{issue.number_text}\n\n"
                                        f"ログフォルダ（{self.log_dir}）に詳しい記録があります。", parent=self.root)
 
     def _open_folder(self, path: Path) -> None:

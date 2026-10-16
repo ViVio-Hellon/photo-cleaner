@@ -15,8 +15,8 @@ from typing import List
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import config  # noqa: E402
-from utils.logging_utils import (check_previous_run, install_exception_hooks, log_environment,  # noqa: E402
-                                 mark_clean_exit, resolve_log_dir, setup_logging)
+from utils.logging_utils import (check_previous_run, install_exception_hooks, local_log_dir,  # noqa: E402
+                                 log_environment, mark_clean_exit, resolve_log_dir, setup_logging)
 
 
 def _enable_high_dpi() -> None:
@@ -52,13 +52,13 @@ def startup_paths(argv: List[str]) -> List[Path]:
 def main() -> int:
     settings = config.load_settings()
     log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
-                            settings.log_keep_days)
+                            settings.log_keep_days, local_log_dir(config.app_dir()), config.APP_VERSION)
     install_exception_hooks()
     logger = logging.getLogger("photo_cleaner")
     log_environment(config.APP_NAME, config.APP_VERSION, settings, config.settings_path())
     for warning in config.LOAD_WARNINGS:
         logger.warning("%s", warning)
-    previous = check_previous_run(log_dir)
+    previous = check_previous_run()
     try:
         import tkinter  # noqa: F401
     except ImportError:

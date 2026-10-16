@@ -49,3 +49,9 @@ class FileIssue:
     run_id: str = ""  # どの実行で起きたか
     time: str = ""  # 発生日時
     symptom: str = ""  # 現象（何をしようとして失敗したか）
+    event_id: str = ""  # 出来事の番号（E1016-1253-7KX。画面・ログ・エラーの記録で同じ番号）
+
+    @property
+    def number_text(self) -> str:
+        """画面のエラーに添える番号（「エラーの記録（なぜなぜ）」でこの番号を探せる）。"""
+        return f"番号：{self.event_id}（メニューの「エラーの記録（なぜなぜ）」で探せます）" if self.event_id else ""

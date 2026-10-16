@@ -13,7 +13,7 @@ from typing import Callable
 
 import config
 from config import APP_NAME, LOG_LEVELS, Settings
-from utils.logging_utils import resolve_log_dir
+from utils.logging_utils import log_status, resolve_log_dir
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +44,19 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(frame, text="参照", command=self._browse).grid(row=1, column=2, padx=(6, 0), pady=(8, 0))
         ttk.Label(frame, textvariable=self.var_resolved, style="Sub.TLabel", wraplength=520).grid(
             row=2, column=1, columnspan=2, sticky="w")
-        ttk.Label(frame, text="相対パスはアプリのフォルダから。%LOCALAPPDATA% などの環境変数も使えます。",
-                  style="Sub.TLabel").grid(row=3, column=1, columnspan=2, sticky="w")
-        ttk.Label(frame, text=f"いまの保存先：{current_log_dir}", style="Sub.TLabel", wraplength=520).grid(
-            row=4, column=1, columnspan=2, sticky="w")
+        state = log_status()
+        ttk.Label(frame, text="相対パスはアプリのフォルダから。%LOCALAPPDATA% などの環境変数も使えます。\n"
+                              "共有フォルダ（\\\\サーバー\\共有\\PhotoCleaner\\logs など）にすると、全部の PC の"
+                              "エラーを 1 か所で見られます。ファイル名に PC の名前"
+                              f"（この PC は {state['terminal']}）が入るので、何台で同じフォルダにしても混ざりません。",
+                  style="Sub.TLabel", wraplength=520, justify="left").grid(row=3, column=1, columnspan=2, sticky="w")
+        where = f"いまの保存先：{current_log_dir}"
+        if state["fallback"]:
+            where += f"\n※ {state['fallback']}。いまはこの PC の中（{state['writing_to']}）に書いていて、5 分ごとに保存先を試し直します。"
+        else:
+            where += f"\n保存先に書けないとき（共有フォルダに届かないなど）は、この PC の中（{state['local_dir']}）に書きます。"
+        ttk.Label(frame, text=where, style="Sub.TLabel", wraplength=520, justify="left").grid(
+            row=4, column=1, columnspan=2, sticky="w", pady=(4, 0))
 
         ttk.Label(frame, text="詳しさ：").grid(row=5, column=0, sticky="w", pady=(12, 0))
         level = ttk.Combobox(frame, textvariable=self.var_level, values=LOG_LEVELS, state="readonly", width=8)
@@ -58,7 +67,8 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(frame, text="保存日数：").grid(row=7, column=0, sticky="w", pady=(12, 0))
         days = ttk.Spinbox(frame, from_=0, to=3650, textvariable=self.var_days, width=8)
         days.grid(row=7, column=1, sticky="w", pady=(12, 0))
-        ttk.Label(frame, text="これより古いログとレポート（CSV）は、起動時に削除します。0にすると削除しません。",
+        ttk.Label(frame, text="これより古いログとレポート（CSV）は、起動時に削除します（この PC の分だけ。"
+                              "エラーの記録は 180 日より短くはしません）。0にすると削除しません。",
                   style="Sub.TLabel", wraplength=520).grid(row=8, column=1, columnspan=2, sticky="w")
 
         buttons = ttk.Frame(frame)
@@ -98,8 +108,12 @@ class SettingsDialog(tk.Toplevel):
             probe.write_bytes(b"")
             probe.unlink()
         except OSError as exc:
-            messagebox.showerror(APP_NAME, f"このフォルダには書き込めません。\n{folder}\n\n{exc}", parent=self)
-            return
+            # 共有フォルダが一時的に届かないこともあるので、決めるのは人（書けるまではこの PC の中に書く）
+            if not messagebox.askyesno(APP_NAME, f"このフォルダには、いま書き込めません。\n{folder}\n\n{exc}\n\n"
+                                                 "それでもこのフォルダにしますか？\n（書けないあいだは、この PC の中の"
+                                                 "フォルダに書き、次に起動したときにもう一度試します）",
+                                       icon="warning", parent=self):
+                return
         updates = {"log_folder": folder_text, "log_level": self.var_level.get(), "log_keep_days": keep_days}
         try:
             config.save_settings(updates)

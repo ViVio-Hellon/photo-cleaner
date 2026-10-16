@@ -26,6 +26,7 @@ from gui.preview import PreviewPane
 from gui.progress import ANALYSIS_STAGES, ProgressTracker, format_duration, processing_stages
 from gui.win_dnd import FileDropTarget
 from utils.file_utils import describe_error, format_size, open_file, open_in_explorer
+from utils import event_log
 from utils.logging_utils import note_activity
 
 logger = logging.getLogger(__name__)
@@ -489,6 +490,8 @@ class CleanerWindow:
 
     # ================================================================ 別スレッド実行
     def _run_worker(self, kind: str, stages, func: Callable) -> None:
+        event_log.operation({"analyze": "写真を読み込む（重複・GPS を調べる）", "process": "処理を始める"}.get(kind, kind),
+                            screen=event_log.SCREEN_CLEAN)
         self.cancel_event = threading.Event()
         cancel = self.cancel_event
         events = self.events
@@ -562,8 +565,8 @@ class CleanerWindow:
                     self._update_buttons()
                     issue = event[3]
                     messagebox.showerror(APP_NAME, f"処理中にエラーが発生しました。\n\n[{issue.code}] {issue.message}\n"
-                                         f"実行ID：{issue.run_id}\n\n詳しくはログフォルダ（{self.log_dir}）の"
-                                         "photo_cleaner_日付.log を確認してください。", parent=self.root)
+                                         f"{issue.number_text}\n実行ID：{issue.run_id}\n\n"
+                                         f"詳しくはログフォルダ（{self.log_dir}）にあります。", parent=self.root)
         except queue.Empty:
             pass
         if last_progress is not None and self.busy:
@@ -578,6 +581,7 @@ class CleanerWindow:
     def _cancel(self) -> None:
         if self.busy:
             logger.info("中止ボタンが押されました（%s）", self.worker_kind)
+            event_log.operation("中止を押した", screen=event_log.SCREEN_CLEAN)
             self.cancel_event.set()
             self.var_status.set("中止しています…（処理中の 1 枚が終わるまでお待ちください）")
 
@@ -753,8 +757,8 @@ class DuplicateListWindow(_ListWindow):
 
 class IssueListWindow(_ListWindow):
     def __init__(self, parent: tk.Misc, issues, open_folder, export_why_sheet=None):
-        super().__init__(parent, "エラー・対象外の一覧", ("種類", "コード", "段階", "ファイル", "内容"),
-                         (60, 60, 100, 300, 340))
+        super().__init__(parent, "エラー・対象外の一覧", ("種類", "コード", "番号", "段階", "ファイル", "内容"),
+                         (60, 60, 130, 100, 280, 300))
         if export_why_sheet is not None and any(i.level == ERROR for i in issues):
             ttk.Button(self.footer, text="なぜなぜ分析シートに出力（CSV）",
                        command=lambda: export_why_sheet(issues, self)).pack(side="right", padx=(0, 6))
@@ -765,8 +769,8 @@ class IssueListWindow(_ListWindow):
         self.header.configure(text=f"エラー：{errors:,} 件 ／ 警告：{warnings:,} 件 ／ 対象外：{skipped:,} 件")
         self.issues = {}
         for issue in sorted(issues, key=lambda i: order.get(i.level, 3)):
-            item = self.tree.insert("", "end", values=(issue.level, issue.code, issue.stage, issue.path,
-                                                       issue.message))
+            item = self.tree.insert("", "end", values=(issue.level, issue.code, issue.event_id, issue.stage,
+                                                       issue.path, issue.message))
             self.paths[item] = Path(issue.path)
             self.issues[item] = issue
         self.tree.bind("<Double-1>", lambda e: self._open(open_folder))
@@ -784,6 +788,8 @@ class IssueListWindow(_ListWindow):
             lines.append(f"対処：{issue.remedy}")
         if path is not None:
             lines.append(f"ファイル：{path}")
+        if issue.event_id:
+            lines.append(issue.number_text)
         if issue.run_id:
             lines.append(f"実行ID：{issue.run_id}")
         return (path if path is not None and path.is_file() else None), lines

@@ -103,10 +103,10 @@ class ProcessorTest(unittest.TestCase):
         self.assertTrue(r.why_sheet_path.exists())
         with open(r.why_sheet_path, encoding="utf-8-sig") as f:
             sheet = list(csv.reader(f))
-        self.assertEqual(sheet[0][:8], ["No", "発生日時", "実行ID", "段階", "ファイル", "エラーコード", "分類", "現象"])
+        self.assertEqual(sheet[0][:8], ["No", "番号", "発生日時", "実行ID", "段階", "ファイル", "エラーコード", "分類"])
         self.assertEqual(len(sheet), 2)
-        self.assertEqual(sheet[1][5], "E302")
-        self.assertTrue(sheet[1][8])  # なぜ1 が埋まっている
+        self.assertEqual(sheet[1][6], "E302")
+        self.assertTrue(sheet[1][9])  # なぜ1 が埋まっている
 
     def test_no_temporary_files_left(self):
         a = self.analyze()
