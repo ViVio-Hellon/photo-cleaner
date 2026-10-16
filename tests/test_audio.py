@@ -1,0 +1,292 @@
+"""音声の音量を上げる機能のテスト（標準ライブラリだけで作った WAV で確かめる）。"""
+
+import hashlib
+import math
+import random
+import struct
+import tempfile
+import unittest
+from array import array
+from pathlib import Path
+
+from core import diagnostics as dg
+from core.audio import batch, boost, mf, pcm, wav
+from core.audio.errors import AudioCodecUnavailableError, AudioDecodeError
+
+
+def tone(seconds=8.0, rate=16000, channels=1, speech_db=-40.0, noise_db=-65.0, seed=1, bang=True):
+    """話す（小さい声・大きい声）・黙るをくり返す音。たまに大きな「ドン」も入る。"""
+    rng = random.Random(seed)
+    amp_s = pcm.FULL_SCALE * 10 ** (speech_db / 20) * math.sqrt(2)
+    amp_n = pcm.FULL_SCALE * 10 ** (noise_db / 20)
+    values = array("h")
+    for i in range(int(seconds * rate)):
+        t = i / rate
+        v = rng.gauss(0, amp_n)
+        if int(t * 2) % 3:  # 話している
+            v += amp_s * (1.0 if int(t / 2) % 2 else 0.4) * math.sin(2 * math.pi * 200 * t)
+        if bang and i == int(seconds * rate * 0.6):
+            v = 30000
+        for _ in range(channels):
+            values.append(max(-32768, min(32767, int(v))))
+    return values
+
+
+def write_wav(path, values, rate=16000, channels=1):
+    w = wav.WavWriter(path, rate, channels)
+    w.write(values.tobytes())
+    w.close()
+    return path
+
+
+def rms_db(values):
+    return 10 * math.log10(max(1e-9, sum(v * v for v in values) / len(values)) / pcm.FULL_SCALE ** 2)
+
+
+def read_values(path):
+    info = wav.probe(path)
+    return pcm.to_array(b"".join(wav.read_chunks(path, info)))
+
+
+class PcmTest(unittest.TestCase):
+    def test_gain_matches_simple_calculation_and_never_clips(self):
+        rng = random.Random(3)
+        for _ in range(200):
+            n = rng.choice([1, 2, 7, 160, 999])
+            amp = rng.choice([5, 300, 12000, 32767])
+            values = array("h", [rng.randint(-amp, amp) for _ in range(n)])
+            if rng.random() < 0.2:
+                values[0] = -32768
+            peak = max(max(values), -min(values))
+            gain = rng.randint(0, 60 * pcm.GAIN_ONE)
+            out = pcm.to_array(pcm.apply_gain(values.tobytes(), gain, peak))
+            safe = pcm.safe_gain(gain, peak)
+            self.assertEqual(list(out), [(v * safe + 2048) >> 12 for v in values])
+        self.assertEqual(pcm.apply_gain(b"", 9000, 0), b"")
+
+    def test_conversions_to_16_bit(self):
+        self.assertEqual(pcm.to_array(pcm.from_u8(bytes([0, 128, 255]))).tolist(), [-32768, 0, 32512])
+        s24 = b"".join(struct.pack("<i", v << 8)[:3] for v in (-32768, 0, 1234))
+        self.assertEqual(pcm.to_array(pcm.from_s24(s24)).tolist(), [-32768, 0, 1234])
+        s32 = b"".join(struct.pack("<i", v << 16) for v in (-32768, 5, 32767))
+        self.assertEqual(pcm.to_array(pcm.from_s32(s32)).tolist(), [-32768, 5, 32767])
+        f32 = array("f", [-2.0, 0.0, 0.5, 1.5]).tobytes()
+        self.assertEqual(pcm.to_array(pcm.from_float(f32, 4)).tolist(), [-32768, 0, 16384, 32767])
+
+
+class WavTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def raw_wav(self, name, tag, bits, body, channels=1, rate=8000, extensible=False, extra=b""):
+        align = channels * bits // 8
+        if extensible:
+            fmt = struct.pack("<HHIIHH", 0xFFFE, channels, rate, rate * align, align, bits) + \
+                struct.pack("<HHI", 22, bits, 0) + struct.pack("<H", tag) + bytes(14)
+        else:
+            fmt = struct.pack("<HHIIHH", tag, channels, rate, rate * align, align, bits)
+        chunks = b"fmt " + struct.pack("<I", len(fmt)) + fmt + extra + b"data" + struct.pack("<I", len(body)) + body
+        path = self.dir / name
+        path.write_bytes(b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks)
+        return path
+
+    def test_round_trip_and_kinds(self):
+        values = tone(1.0)
+        path = write_wav(self.dir / "a.wav", values)
+        info = wav.probe(path)
+        self.assertEqual((info.rate, info.channels, info.bits, info.frames), (16000, 1, 16, len(values)))
+        self.assertEqual(read_values(path), values)
+        p24 = self.raw_wav("b.wav", 1, 24, b"".join(struct.pack("<i", v << 8)[:3] for v in (100, -200)),
+                           extra=b"LIST" + struct.pack("<I", 3) + b"abc\x00")  # 奇数の大きさの付属情報
+        self.assertEqual(read_values(p24).tolist(), [100, -200])
+        pf = self.raw_wav("c.wav", 3, 32, array("f", [0.25, -0.25]).tobytes(), extensible=True)
+        self.assertEqual(read_values(pf).tolist(), [8192, -8192])
+
+    def test_broken_and_unsupported(self):
+        bad = self.dir / "bad.wav"
+        bad.write_bytes(b"RIFF\x00\x00\x00\x00WAVEjunk")
+        with self.assertRaises(AudioDecodeError):
+            wav.probe(bad)
+        adpcm = self.raw_wav("adpcm.wav", 2, 4, b"\x00" * 10)
+        with self.assertRaises(AudioDecodeError):
+            wav.probe(adpcm)
+        self.assertEqual(dg.classify(AudioDecodeError("x")), "E502")
+        self.assertEqual(dg.classify(AudioCodecUnavailableError("x")), "E501")
+
+    def test_cut_off_recording_reads_what_is_there(self):
+        values = tone(0.5)
+        path = write_wav(self.dir / "cut.wav", values)
+        data = path.read_bytes()
+        path.write_bytes(data[:-101])  # 録音の途中で切れた（大きさの欄は元のまま）
+        self.assertEqual(len(read_values(path)), (len(data) - 101 - 44) // 2)
+
+
+class DetectTest(unittest.TestCase):
+    def test_detect_by_content(self):
+        self.assertEqual(boost.detect(b"RIFF\x00\x00\x00\x00WAVEfmt "), "wav")
+        self.assertEqual(boost.detect(b"ID3\x04"), "mp3")
+        self.assertEqual(boost.detect(bytes([0xFF, 0xFB, 0x90])), "mp3")
+        self.assertEqual(boost.detect(bytes([0xFF, 0xF1, 0x50])), "aac")
+        self.assertEqual(boost.detect(b"\x00\x00\x00\x20ftypM4A "), "m4a")
+        self.assertEqual(boost.detect(b"\x00\x00\x00\x20ftyp3gp4"), "3gp")
+        self.assertEqual(boost.detect(bytes.fromhex("3026b2758e66cf11")), "wma")
+        self.assertEqual(boost.detect(b"fLaC"), "flac")
+        self.assertIsNone(boost.detect(b"\x89PNG\r\n"))
+        self.assertEqual(boost.output_kind("wav", boost.SAME), boost.WAV)
+        self.assertEqual(boost.output_kind("mp3", boost.SAME), boost.MP3)
+        self.assertEqual(boost.output_kind("wma", boost.SAME), boost.M4A)
+        self.assertEqual(boost.output_kind("wav", boost.MP3), boost.MP3)
+
+
+class PlanTest(unittest.TestCase):
+    def blocks(self, values, rate=16000):
+        size = boost.block_frames(rate) * 2
+        data = values.tobytes()
+        stats = [pcm.block_stats(data[i:i + size]) for i in range(0, len(data), size)]
+        return [p for p, _ in stats], [m for _, m in stats], boost.block_frames(rate) / rate
+
+    def test_quiet_voice_is_raised_and_loud_sound_is_limited(self):
+        peaks, squares, block = self.blocks(tone(8.0))
+        last = None
+        for level in boost.LEVELS:
+            plan = boost.plan_gains(peaks, squares, block, level)
+            ceiling = pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20)
+            for p, g in zip(peaks, plan.gains):
+                self.assertLessEqual(p * g / pcm.GAIN_ONE, ceiling + 1)  # どこも割れない
+            steps = [b - a for a, b in zip(plan.gains_db, plan.gains_db[1:])]
+            self.assertLessEqual(max(steps), boost.RELEASE_DB_PER_SECOND * block + 1e-6)  # ゆっくり上げる
+            self.assertGreaterEqual(min(steps), -boost.ATTACK_DB_PER_SECOND * block - 1e-6)  # 少しずつ下げる
+            self.assertGreater(plan.typical_gain_db(), 6)
+            if last is not None:
+                self.assertGreaterEqual(plan.typical_gain_db(), last)  # 強いほど大きく
+            last = plan.typical_gain_db()
+
+    def test_silence_is_left_alone(self):
+        plan = boost.plan_gains([0] * 50, [0.0] * 50, 0.005, 5)
+        self.assertEqual(set(plan.gains_db), {0.0})
+
+
+class BoostFileTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.src = write_wav(self.dir / "会議.wav", tone(8.0))
+        self.digest = hashlib.sha256(self.src.read_bytes()).hexdigest()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_louder_same_length_original_untouched(self):
+        info = boost.probe(self.src)
+        steps = []
+        result = boost.boost_file(info, self.dir / "out", boost.SAME, 3, step=lambda p, t: steps.append(p))
+        self.assertEqual(result.output, self.dir / "out" / "会議_音量アップ.wav")
+        self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), self.digest)  # 元は変えない
+        out = read_values(result.output)
+        original = read_values(self.src)
+        self.assertEqual(len(out), len(original))
+        self.assertLessEqual(max(max(out), -min(out)), pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20) + 1)
+        self.assertGreater(rms_db(out), rms_db(original) + 10)
+        self.assertGreater(result.after_db, result.before_db + 10)
+        self.assertEqual(sorted(steps), steps)  # 進み具合は戻らない
+        self.assertFalse([p for p in (self.dir / "out").iterdir() if ".partial" in p.name])
+        # もう一度：上書きせず、番号を付ける
+        again = boost.boost_file(info, self.dir / "out", boost.SAME, 3)
+        self.assertNotEqual(again.output, result.output)
+        self.assertTrue(result.output.exists())
+
+    def test_quiet_and_loud_voices_come_closer(self):
+        info = boost.probe(self.src)
+        original = read_values(self.src)
+        out = read_values(boost.boost_file(info, self.dir, boost.WAV, 5).output)
+        rate = 16000
+        quiet, loud = (int(1.1 * rate), int(1.4 * rate)), (int(2.6 * rate), int(2.9 * rate))  # 話している所
+        before = rms_db(original[loud[0]:loud[1]]) - rms_db(original[quiet[0]:quiet[1]])
+        after = rms_db(out[loud[0]:loud[1]]) - rms_db(out[quiet[0]:quiet[1]])
+        self.assertLess(after, before - 4)
+
+    def test_stereo_and_other_formats_fall_back_to_wav_here(self):
+        src = write_wav(self.dir / "stereo.wav", tone(2.0, rate=22050, channels=2), rate=22050, channels=2)
+        result = boost.boost_file(boost.probe(src), self.dir, boost.M4A, 3)
+        if not mf.is_available():
+            self.assertEqual(result.kind, boost.WAV)
+            self.assertTrue(result.notes)
+        self.assertEqual(wav.probe(result.output).channels, 2)
+
+    def test_preview_is_15_seconds_with_voice(self):
+        src = write_wav(self.dir / "long.wav", tone(30.0, seed=4))
+        preview = boost.make_preview(boost.probe(src), 3, folder=self.dir)
+        self.assertAlmostEqual(preview.seconds, boost.PREVIEW_SECONDS, delta=0.1)
+        self.assertGreater(rms_db(read_values(preview.boosted)), rms_db(read_values(preview.original)) + 10)
+        self.assertGreater(preview.after_db, preview.before_db)
+
+    def test_mp3_needs_windows(self):
+        fake = self.dir / "a.mp3"
+        fake.write_bytes(b"ID3\x04" + bytes(100))
+        if not mf.is_available():
+            with self.assertRaises(AudioCodecUnavailableError):
+                boost.probe(fake)
+
+
+class BatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "録音"
+        (self.dir / "sub").mkdir(parents=True)
+        write_wav(self.dir / "a.wav", tone(2.0))
+        write_wav(self.dir / "sub" / "b.wav", tone(2.0, seed=2))
+        (self.dir / "メモ.txt").write_text("x")
+        (self.dir / "偽物.mp3").write_bytes(b"not audio at all")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_collect_and_boost_folder(self):
+        found = batch.collect_audio([self.dir])
+        self.assertEqual(sorted(i.path.name for i in found.items), ["a.wav", "b.wav"])
+        self.assertEqual(found.skipped, 1)
+        self.assertEqual([i.code for i in found.issues], [dg.W_NOT_AUDIO])
+        out = batch.default_output_dir([self.dir])
+        self.assertTrue(out.name.startswith(batch.OUTPUT_PREFIX))
+        reports = Path(self.tmp.name) / "logs"
+        result = batch.boost_many(found.items, boost.SAME, 3, out, report_dir=reports)
+        self.assertEqual(len(result.results), 2)
+        self.assertTrue((out / "sub" / "b_音量アップ.wav").exists())  # 元のフォルダ構成のまま
+        self.assertTrue(result.report_path.exists())
+        # 保存したものは、次に探したときに対象にしない
+        again = batch.collect_audio([self.dir])
+        self.assertEqual(sorted(i.path.name for i in again.items), ["a.wav", "b.wav"])
+
+    def test_one_broken_file_does_not_stop_the_rest(self):
+        broken = self.dir / "壊れた.wav"
+        broken.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00")
+        found = batch.collect_audio([self.dir])
+        self.assertTrue(any(i.code == "E502" for i in found.issues))
+        self.assertEqual(len(found.items), 2)
+
+
+class MenuTest(unittest.TestCase):
+    def test_audio_has_its_own_group_on_the_menu(self):
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+        except Exception:
+            self.skipTest("画面を出せない環境")
+        try:
+            import config
+            from gui import home_window as hw
+            root.withdraw()
+            home = hw.HomeWindow(root, config.Settings(), Path(tempfile.gettempdir()))
+            audio = home.tile_buttons[hw.AUDIO].master
+            self.assertNotEqual(audio, home.tile_buttons[hw.PRINT].master)  # 写真の機能とは別の枠
+            self.assertEqual(audio.cget("text").strip(), "音声")
+        finally:
+            root.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()

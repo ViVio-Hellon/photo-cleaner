@@ -36,12 +36,18 @@ logger = logging.getLogger(__name__)
 PAD = 12
 OPEN_ERROR_DAYS = 7  # メニューに出す「まだなぜなぜを済ませていないエラー」を数える日数
 COUNT_INTERVAL_MS = 10 * 60 * 1000  # 数え直す間隔（ほかの PC のエラーも並ぶので）
-PRINT, CONVERT, CLEAN = "print", "convert", "clean"
+PRINT, CONVERT, CLEAN, AUDIO = "print", "convert", "clean", "audio"
 FUNCTIONS = [
     (PRINT, "印刷", "選んだ写真をA4に並べて印刷します（1〜20枚・L判・2L判など）。PDFにもできます。"),
     (CONVERT, "変換・修正", "写真の形式を変換（JPG・PNG・GIF・WebP）したり、縦横比を決めてサイズを変えたりします。"),
     (CLEAN, "重複削除・GPS/EXIF削除", "同じ写真を「重複」フォルダへ退避し、位置情報・撮影情報を消したコピーを作ります（元の写真は削除しません）。"),
 ]
+# 写真の機能とは分けて置く（音声だけを使うときに迷わないように）
+AUDIO_FUNCTIONS = [
+    (AUDIO, "音声の音量を上げる", "小さい声の録音（会議・ボイスメモ）を聞きやすくします（WAV・MP3・M4Aなど）。"
+                                  "試しに聴いて比べられます。元のファイルは変えません。"),
+]
+TITLES = {key: title for key, title, _ in FUNCTIONS + AUDIO_FUNCTIONS}
 
 
 class HomeWindow:
@@ -75,36 +81,32 @@ class HomeWindow:
     def _build(self) -> None:
         root = self.root
         root.title(f"{APP_NAME} {APP_VERSION}")
-        root.geometry("680x650")
-        root.minsize(600, 610)
+        root.geometry("700x800")
+        root.minsize(620, 760)
         outer = ttk.Frame(root, padding=PAD * 2)
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
         ttk.Label(outer, text="Photo Cleaner", style="Title.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(outer, text="使う機能を選んでください。写真はこのパソコンの中だけで扱い、外部へは送信しません。",
-                  style="Sub.TLabel", wraplength=600, justify="left").grid(row=1, column=0, sticky="w", pady=(2, 0))
+        ttk.Label(outer, text="使う機能を選んでください。写真・音声はこのパソコンの中だけで扱い、外部へは送信しません。",
+                  style="Sub.TLabel", wraplength=640, justify="left").grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        tiles = ttk.Frame(outer)
-        tiles.grid(row=2, column=0, sticky="ew", pady=(PAD * 2, 0))
-        tiles.columnconfigure(1, weight=1)
         self.tile_buttons: Dict[str, ttk.Button] = {}
-        for row, (key, title, note) in enumerate(FUNCTIONS):
-            button = ttk.Button(tiles, text=title, style="Tile.TButton", width=20,
-                                command=lambda k=key: self.open(k))
-            button.grid(row=row, column=0, sticky="nsew", pady=(0 if row == 0 else PAD, 0))
-            ttk.Label(tiles, text=note, wraplength=330, justify="left").grid(
-                row=row, column=1, sticky="w", padx=(PAD, 0), pady=(0 if row == 0 else PAD, 0))
-            self.tile_buttons[key] = button
-        ttk.Label(outer, text="どの機能の画面にも「写真を探す（ドライブ・SDカード）」があり、"
-                              "デジカメのSDカードなどから写真を選べます。",
-                  style="Sub.TLabel", wraplength=600, justify="left").grid(row=3, column=0, sticky="w",
-                                                                          pady=(PAD * 2, 0))
+        photos = ttk.LabelFrame(outer, text=" 写真 ", padding=PAD)
+        photos.grid(row=2, column=0, sticky="ew", pady=(PAD * 2, 0))
+        self._tiles(photos, FUNCTIONS)
+        ttk.Label(photos, text="写真のどの機能の画面にも「写真を探す（ドライブ・SDカード）」があり、"
+                               "デジカメのSDカードなどから写真を選べます。",
+                  style="Sub.TLabel", wraplength=600, justify="left").grid(row=len(FUNCTIONS), column=0, columnspan=2,
+                                                                          sticky="w", pady=(PAD, 0))
+        sounds = ttk.LabelFrame(outer, text=" 音声 ", padding=PAD)
+        sounds.grid(row=3, column=0, sticky="ew", pady=(PAD * 2, 0))
+        self._tiles(sounds, AUDIO_FUNCTIONS)
 
         self.pending_box = ttk.Frame(outer)
         ttk.Label(self.pending_box, textvariable=self.var_pending, style="Value.TLabel", wraplength=500,
                   justify="left").pack(side="left")
         ttk.Button(self.pending_box, text="取り消し", command=self._clear_pending).pack(side="left", padx=(8, 0))
-        self.drop_hint = ttk.Label(outer, text="写真やフォルダをこの画面に落とすと、預かって、選んだ機能に渡します。",
+        self.drop_hint = ttk.Label(outer, text="写真・音声やフォルダをこの画面に落とすと、預かって、選んだ機能に渡します。",
                                    style="Sub.TLabel")
 
         outer.rowconfigure(6, weight=1)
@@ -121,6 +123,16 @@ class HomeWindow:
         ttk.Button(footer, text="ログフォルダ", command=lambda: self._open_folder(self.log_dir)).grid(
             row=1, column=2, padx=(6, 0))
         ttk.Button(footer, text="終了", command=self._on_close).grid(row=1, column=3, padx=(6, 0))
+
+    def _tiles(self, frame: ttk.Frame, functions) -> None:
+        frame.columnconfigure(1, weight=1)
+        for row, (key, title, note) in enumerate(functions):
+            button = ttk.Button(frame, text=title, style="Tile.TButton", width=20,
+                                command=lambda k=key: self.open(k))
+            button.grid(row=row, column=0, sticky="nsew", pady=(0 if row == 0 else PAD, 0))
+            ttk.Label(frame, text=note, wraplength=330, justify="left").grid(
+                row=row, column=1, sticky="w", padx=(PAD, 0), pady=(0 if row == 0 else PAD, 0))
+            self.tile_buttons[key] = button
 
     def _enable_drop(self) -> None:
         if self.drop_target.enable():
@@ -173,7 +185,7 @@ class HomeWindow:
                 window.add_paths(paths, "メニューから")
             return
         logger.info("機能を開きました: %s（預かっていた写真 %d 件）", key, len(paths))
-        title = next((t for k, t, _ in FUNCTIONS if k == key), key)
+        title = TITLES.get(key, key)
         event_log.operation(f"「{title}」を開いた", screen=event_log.SCREEN_HOME)
         note_activity(f"画面: {key}")
         if key == PRINT:
@@ -184,6 +196,10 @@ class HomeWindow:
             from gui.convert_window import ConvertWindow
 
             self.windows[key] = ConvertWindow(self.root, paths or None)
+        elif key == AUDIO:
+            from gui.audio_window import AudioWindow
+
+            self.windows[key] = AudioWindow(self.root, paths or None)
         else:
             self.windows[key] = CleanerWindow(self.root, self.settings, self.log_dir, paths or None,
                                               on_closed=lambda: self.windows.pop(CLEAN, None))

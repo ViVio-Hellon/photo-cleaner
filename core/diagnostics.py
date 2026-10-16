@@ -32,6 +32,7 @@ W_EXTENSION_MISMATCH = "W301"  # 拡張子と中身の形式が違う
 W_METADATA_PARTIAL = "W302"  # メタデータの一部を読めない
 W_EMPTY_FILE = "W303"  # 0 バイトのファイル
 W_NOT_AN_IMAGE = "W304"  # 拡張子は画像だが、中身が画像ではない
+W_NOT_AUDIO = "W305"  # 拡張子は音声だが、中身が音声ではない
 S_UNSUPPORTED = "S001"  # 対象外の形式
 S_APPLEDOUBLE = "S002"  # macOS の付随ファイル
 
@@ -90,6 +91,18 @@ CATALOG: Dict[str, Tuple[str, List[str], str]] = {
     "E404": ("画像が大きすぎる",
              ["変換に必要なメモリが多すぎる大きさだった"],
              "小さいサイズを指定してください。"),
+    "E501": ("この PC では、この音声を扱えない",
+             ["その形式を読み書きする Windows の機能（コーデック）が入っていない",
+              "Windows の N エディションで、メディア機能パックが入っていない",
+              "Windows 以外の環境で、WAV 以外の音声を指定した"],
+             "WAV で保存するか、Windows の「メディア機能パック」を入れてください（N エディションの場合）。"),
+    "E502": ("音声を読み込めない",
+             ["音声が壊れている・途中で切れている", "対応していない種類（DRM で保護された音楽など）"],
+             "その音声が音楽アプリなどで再生できるか確かめてください。"),
+    "E503": ("音声を書き出せない",
+             ["保存の形式が、その音声の周波数・チャンネル数に対応していない",
+              "書き出したファイルを開き直したら、長さが合わなかった"],
+             "保存の形式を WAV にして試してください。"),
     "E901": ("メモリ不足",
              ["大きな画像を扱ったため、メモリが足りなくなった", "他のアプリがメモリを多く使っていた"],
              "他のアプリを閉じてから、もう一度処理してください。"),
@@ -108,8 +121,18 @@ _WIN_PATH_TOO_LONG = 206
 
 def classify(exc: BaseException) -> str:
     """例外をエラーコードに分類する。"""
+    from core.audio.errors import AudioCodecUnavailableError, AudioDecodeError, AudioEncodeError, AudioError
     from core.imaging.errors import (CodecUnavailableError, ConversionError, DecodeError,
                                      ImageTooLargeError)
+
+    if isinstance(exc, AudioCodecUnavailableError):
+        return "E501"
+    if isinstance(exc, AudioDecodeError):
+        return "E502"
+    if isinstance(exc, AudioEncodeError):
+        return "E503"
+    if isinstance(exc, AudioError):
+        return "E502"
 
     if isinstance(exc, CodecUnavailableError):
         return "E401"

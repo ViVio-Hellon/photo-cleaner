@@ -51,9 +51,11 @@ SCREEN_CONVERT = "変換・修正"
 SCREEN_PRINT = "印刷"
 SCREEN_FINDER = "写真を探す"
 SCREEN_HOME = "メニュー"
+SCREEN_AUDIO = "音声の音量を上げる"
 _RUN_SCREENS = {"analyze": SCREEN_CLEAN, "process": SCREEN_CLEAN, "convert": SCREEN_CONVERT,
-                "convert-collect": SCREEN_CONVERT, "print": SCREEN_PRINT, "print-add": SCREEN_PRINT}
-_THREAD_SCREENS = (("finder", SCREEN_FINDER), ("print", SCREEN_PRINT), ("enhance", SCREEN_PRINT),
+                "convert-collect": SCREEN_CONVERT, "print": SCREEN_PRINT, "print-add": SCREEN_PRINT,
+                "audio": SCREEN_AUDIO, "audio-collect": SCREEN_AUDIO, "audio-preview": SCREEN_AUDIO}
+_THREAD_SCREENS = (("audio", SCREEN_AUDIO), ("finder", SCREEN_FINDER), ("print", SCREEN_PRINT), ("enhance", SCREEN_PRINT),
                    ("printers", SCREEN_PRINT), ("convert", SCREEN_CONVERT), ("collect", SCREEN_CONVERT),
                    ("analyze", SCREEN_CLEAN), ("process", SCREEN_CLEAN), ("preview", SCREEN_CLEAN))
 
