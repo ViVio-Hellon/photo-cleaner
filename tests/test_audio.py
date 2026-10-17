@@ -10,7 +10,7 @@ from array import array
 from pathlib import Path
 
 from core import diagnostics as dg
-from core.audio import batch, boost, effects as fx, mf, pcm, wav
+from core.audio import batch, boost, effects as fx, mf, pcm, wav, waveform as wf
 from core.audio.errors import AudioCodecUnavailableError, AudioDecodeError
 
 
@@ -375,6 +375,8 @@ class EffectsTest(unittest.TestCase):
         self.assertEqual(read_values(parts[0].output) + read_values(parts[1].output), self.values)  # つなげば元どおり
         with self.assertRaises(ValueError):
             fx.parse_time("12分")
+        self.assertEqual([fx.format_time(t) for t in (4.99, 59.96, 3600, 12.5, 0)],
+                         ["0:05", "1:00", "1:00:00", "0:12.5", "0:00"])
 
     def test_join_and_channels(self):
         stereo = array("h")
@@ -411,6 +413,120 @@ class EffectsTest(unittest.TestCase):
         preview = fx.make_preview(self.info, fx.Effects(volume=fx.VOL_GAIN, gain_db=6.0, trim=fx.TRIM_PAUSES),
                                   folder=self.dir)
         self.assertAlmostEqual(preview.after_db - preview.before_db, 6.0, delta=0.3)
+
+
+class WaveformTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.values = speak_and_pause()
+        self.info = boost.probe(write_wav(self.dir / "会議.wav", self.values))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self, effects):
+        stats, _, _, _ = fx.measure([self.info], effects)
+        plan = fx.make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+        return stats, plan, wf.build(stats, plan)
+
+    def test_after_matches_what_is_saved(self):
+        effects = fx.Effects(trim=fx.TRIM_PAUSES, gate=True, fade_in=1.0)
+        stats, plan, wave = self.plan(effects)
+        out = fx.process([self.info], self.dir / "out", effects)[0]
+        # 編集後の長さ・いちばん大きい所が、保存したファイルと同じ（見たとおりに保存される）
+        self.assertAlmostEqual(wave.after_blocks * wave.block_seconds, out.seconds, delta=wave.block_seconds)
+        saved = read_values(out.output)
+        self.assertEqual(max(wave.after_peaks), max(max(saved), -min(saved)))
+        self.assertEqual(wave.after_blocks, sum(plan.keep))
+        self.assertEqual(wave.keep_prefix[-1], wave.after_blocks)
+        removed = [k for k in range(wave.blocks) if not plan.keep[k]]
+        self.assertTrue(all(wave.gains_db[k] is None for k in removed))
+        # 編集前の範囲と編集後の範囲の対応
+        j0, j1 = wave.after_range(0, wave.blocks)
+        self.assertEqual((j0, j1), (0, wave.after_blocks))
+        self.assertEqual(wave.kept_part(0, wave.blocks), wave.after_blocks / wave.blocks)
+
+    def test_columns_and_scales(self):
+        peaks, squares = [1, 5, 2, 8, 3, 0], [1.0, 3.0, 5.0, 7.0, 9.0, 11.0]
+        cp, cs = wf.columns(peaks, squares, 0, 6, 3)
+        self.assertEqual(cp, [5, 8, 3])
+        self.assertEqual(cs, [2.0, 6.0, 10.0])
+        cp, _ = wf.columns(peaks, squares, 0, 2, 4)  # 拡大したときは同じかたまりをくり返す
+        self.assertEqual(cp, [1, 1, 5, 5])
+        for scale in ("db", "amp"):
+            for db in (-50.0, -20.0, -3.0):
+                self.assertAlmostEqual(wf.db_from_height(wf.height(db, scale), scale), db, places=6)
+        self.assertEqual(wf.height(-90.0, "db"), 0.0)
+        self.assertEqual(wf.tick_step(70, 8), 10)
+
+    def test_manual_quiet_level_changes_what_counts_as_silence(self):
+        # 大きい声の 20 秒と、小さい声（ささやき・遠くの声）の 20 秒
+        mixed = speak_and_pause(20) + speak_and_pause(20, amp=200, seed=6)
+        self.info = boost.probe(write_wav(self.dir / "大小.wav", mixed))
+        auto = self.plan(fx.Effects(volume=fx.VOL_NONE, trim=fx.TRIM_PAUSES))[1]
+        line = self.plan(fx.Effects(volume=fx.VOL_NONE, trim=fx.TRIM_PAUSES, quiet_db=-38.0))[1]
+        self.assertLess(auto.quiet_db, -40)
+        self.assertEqual(line.quiet_db, -38.0)
+        self.assertLess(sum(line.keep), sum(auto.keep))  # 小さい声も「無音」とみなして、もっと詰める
+        everything = self.plan(fx.Effects(volume=fx.VOL_NONE, trim=fx.TRIM_PAUSES, quiet_db=-12.0))[1]
+        self.assertTrue(all(everything.keep))  # 全部が無音になるときは詰めない
+        self.assertIn("無音だけのため、無音を詰めませんでした", everything.notes)
+        with self.assertRaises(ValueError):
+            fx.Effects(quiet_db=5.0).validate()
+
+
+class WaveformWindowTest(unittest.TestCase):
+    def setUp(self):
+        try:
+            import tkinter as tk
+            self.root = tk.Tk()
+        except Exception:
+            self.skipTest("画面を出せない環境")
+        self.root.withdraw()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = write_wav(Path(self.tmp.name) / "会議.wav", speak_and_pause(20))
+
+    def tearDown(self):
+        self.root.destroy()
+        self.tmp.cleanup()
+
+    def pump(self, until, seconds=20.0):
+        import time
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not until():
+            self.root.update()
+            time.sleep(0.02)
+
+    def test_drag_to_cut_and_move_the_quiet_line(self):
+        from gui.audio_window import AudioWindow
+        from gui.main_window import configure_styles
+
+        configure_styles(self.root)
+        window = AudioWindow(self.root, [self.src])
+        self.pump(lambda: window.collection is not None)
+        window.var_trim_on.set(True)
+        window._on_effects_changed()
+        window._open_wave()
+        wave = window.wave_window
+        self.pump(lambda: wave.wave is not None)
+        self.assertIsNotNone(wave.wave)
+        self.assertTrue(wave.before.find_all() and wave.after_canvas.find_all())  # どちらも描いた
+        event = type("E", (), {})
+        w = wave._size(wave.before)[0]
+        for name, x in (("_on_press", w // 4), ("_on_drag", w // 2), ("_on_release", w // 2)):
+            e = event()
+            e.x, e.y = x, 5
+            getattr(wave, name)(e)
+        wave._use_selection()
+        self.assertTrue(window.var_cut.get())
+        self.assertAlmostEqual(fx.parse_time(window.var_cut_start.get()), 5.0, delta=0.3)
+        self.assertAlmostEqual(fx.parse_time(window.var_cut_end.get()), 10.0, delta=0.3)
+        window.set_quiet_db(-30.0)
+        self.assertEqual(window._effects().quiet_db, -30.0)
+        self.pump(lambda: wave.wave is not None and wave.wave.quiet_db == -30.0)
+        self.assertEqual(wave.wave.quiet_db, -30.0)  # 編集後も描き直した
+        window._close()
 
 
 if __name__ == "__main__":

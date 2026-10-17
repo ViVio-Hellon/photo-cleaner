@@ -96,6 +96,8 @@ class AudioWindow(tk.Toplevel):
         self.var_join = tk.BooleanVar(value=False)
         self.var_channels = tk.StringVar(value=fx.CHANNEL_CHOICES[0][1])
         self.var_effects = tk.StringVar(value="")
+        self.var_quiet = tk.StringVar(value="")  # 無音とみなす大きさ（空なら自動）
+        self.wave_window = None
         self.var_format = tk.StringVar(value=boost.SAME)
         self.var_format_note = tk.StringVar(value=FORMAT_NOTES[boost.SAME])
         self.var_preview = tk.StringVar(value="")
@@ -217,9 +219,12 @@ class AudioWindow(tk.Toplevel):
         ttk.Label(body, text="まで（「12:30」「1:02:03」の形。空なら最初から・最後まで）", style="Sub.TLabel").pack(
             side="left", padx=(4, 0))
         body = line("", check("無音を詰める", self.var_trim_on))
-        combo(body, self.var_trim, [label for _, label in fx.TRIM_CHOICES], 42).pack(side="left")
-        inline_check(body, "ノイズゲート：話していない所を", self.var_gate).pack(side="left", padx=(28, 4))
-        combo(body, self.var_gate_db, [label for _, label in fx.GATE_CHOICES], 20).pack(side="left")
+        combo(body, self.var_trim, [label for _, label in fx.TRIM_CHOICES], 36).pack(side="left")
+        inline_check(body, "ノイズゲート", self.var_gate).pack(side="left", padx=(16, 4))
+        combo(body, self.var_gate_db, [label for _, label in fx.GATE_CHOICES], 17).pack(side="left")
+        ttk.Label(body, text="無音とみなす大きさ").pack(side="left", padx=(16, 4))
+        entry(body, self.var_quiet, 5).pack(side="left")
+        ttk.Label(body, text="dB（空＝自動）", style="Sub.TLabel").pack(side="left", padx=(4, 0))
         body = line("音量")
         for key, label in fx.VOLUME_CHOICES:
             radio = ttk.Radiobutton(body, text=label, value=key, variable=self.var_volume,
@@ -258,7 +263,9 @@ class AudioWindow(tk.Toplevel):
         self.btn_play_original.pack(side="left")
         self.btn_play_boosted.pack(side="left", padx=(6, 0))
         self.btn_stop.pack(side="left", padx=(6, 0))
-        ttk.Label(listen, textvariable=self.var_preview, style="Sub.TLabel", wraplength=720, justify="left").pack(
+        self.btn_wave = ttk.Button(listen, text="📈 波形を見る（編集前・編集後）", command=self._open_wave)
+        self.btn_wave.pack(side="left", padx=(16, 0))
+        ttk.Label(listen, textvariable=self.var_preview, style="Sub.TLabel", wraplength=520, justify="left").pack(
             side="left", padx=(12, 0))
 
         # 3. 形式
@@ -408,6 +415,8 @@ class AudioWindow(tk.Toplevel):
         self._stop_sound()
         self._show_preview_text()
         self._update_buttons()
+        if not self.var_join.get():
+            self._refresh_wave()
 
     # ================================================================ 加工の設定
     def _effects(self) -> fx.Effects:
@@ -438,6 +447,8 @@ class AudioWindow(tk.Toplevel):
                 raise ValueError("切り取りの始まりか終わりを入力してください")
         if self.var_split.get():
             effects.split_minutes = number(self.var_split_minutes.get(), "分割の長さ（分）")
+        if self.var_quiet.get().strip():
+            effects.quiet_db = number(self.var_quiet.get(), "無音とみなす大きさ（dB）")
         effects.validate()
         return effects
 
@@ -455,6 +466,54 @@ class AudioWindow(tk.Toplevel):
         self.var_effects.set(text)
         self._show_preview_text()
         self._update_buttons()
+        self._refresh_wave()
+
+    # ================================================================ 波形（gui/waveform_window.py）
+    def _open_wave(self) -> None:
+        from gui.waveform_window import WaveformWindow
+
+        if self.wave_window is not None:
+            try:
+                if self.wave_window.winfo_exists():
+                    self.wave_window.deiconify()
+                    self.wave_window.lift()
+                    self.wave_window.refresh()
+                    return
+            except tk.TclError:
+                pass
+        event_log.operation("波形を見る", screen=event_log.SCREEN_AUDIO)
+        self.wave_window = WaveformWindow(self)
+
+    def _refresh_wave(self) -> None:
+        if self.wave_window is not None:
+            try:
+                if self.wave_window.winfo_exists():
+                    self.wave_window.refresh()
+                    return
+            except tk.TclError:
+                pass
+            self.wave_window = None
+
+    def wave_items(self) -> List[boost.AudioInfo]:
+        """波形に出す音声（結合なら一覧の全部、そうでなければ選んでいる 1 件）。"""
+        if self.collection is None or not self.collection.items:
+            return []
+        if self.var_join.get():
+            return [item.info for item in self.collection.items]
+        item = self._selected()
+        return [item.info] if item is not None else []
+
+    def set_cut_range(self, start: float, end: float) -> None:
+        """波形で選んだ範囲を、切り取りにする。"""
+        self.var_cut.set(True)
+        self.var_cut_start.set(fx.format_time(start))
+        self.var_cut_end.set(fx.format_time(end))
+        self._on_effects_changed()
+
+    def set_quiet_db(self, value: Optional[float]) -> None:
+        """波形で動かした「無音とみなす大きさ」を使う（None は自動に戻す）。"""
+        self.var_quiet.set("" if value is None else f"{value:.0f}")
+        self._on_effects_changed()
 
     def _move(self, delta: int) -> None:
         """一覧の並び（結合の順）を入れ替える。"""
@@ -470,6 +529,8 @@ class AudioWindow(tk.Toplevel):
         items[index], items[target] = items[target], items[index]
         self.tree.move(iid, "", target)
         self.tree.see(iid)
+        if self.var_join.get():
+            self._refresh_wave()
 
     def _on_format_changed(self) -> None:
         key = self.var_format.get()
@@ -589,6 +650,7 @@ class AudioWindow(tk.Toplevel):
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.chk_recursive):
             widget.configure(state="disabled" if busy and self.worker_kind == "audio" else "normal")
+        self.btn_wave.configure(state="normal" if self._count() else "disabled")
         can_play = winsound is not None and self._selected() is not None and not busy
         for widget in (self.btn_play_original, self.btn_play_boosted):
             widget.configure(state="normal" if can_play else "disabled")
@@ -794,6 +856,11 @@ class AudioWindow(tk.Toplevel):
                 return
         self.cancel_event.set()
         self._stop_sound()
+        if self.wave_window is not None:
+            try:
+                self.wave_window.close()
+            except tk.TclError:
+                pass
         if self.preview is not None:
             for path in (self.preview.original, self.preview.boosted):
                 try:

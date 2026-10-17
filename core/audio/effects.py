@@ -55,13 +55,14 @@ PAUSE_MIN = 1.0  # これより長い沈黙を短くする
 PAUSE_KEEP = 0.25  # 沈黙の前後に残す長さ（合わせて 0.5 秒）
 
 # --- ノイズゲート
-GATE_CHOICES = [(-10.0, "少し静かに（-10 dB）"), (-20.0, "静かに（-20 dB）"), (-40.0, "ほぼ無音に（-40 dB）")]
+GATE_CHOICES = [(-10.0, "少し静かに -10 dB"), (-20.0, "静かに -20 dB"), (-40.0, "ほぼ無音に -40 dB")]
 GATE_OPEN_EARLY = 0.08  # 声が始まる少し前から開く
 GATE_HOLD = 0.3  # 声が終わってもしばらく開いておく（語尾を切らない）
 GATE_OPEN_SECONDS = 0.02  # 開く速さ
 GATE_CLOSE_SECONDS = 0.15  # 閉じる速さ
 
 FAST_ENV_SECONDS = 0.05  # 無音・ノイズゲートの判定に使う、音の大きさの幅
+QUIET_RANGE = (-90.0, -10.0)  # 無音とみなす大きさを手で決めるときの範囲
 JOIN_RAMP_BLOCKS = 3  # 無音を詰めたつなぎ目で、前後を絞るかたまりの数
 MAX_SEGMENTS = 999
 
@@ -86,6 +87,7 @@ class Effects:
     join: bool = False
     channels: str = CH_KEEP
     output: str = boost.SAME
+    quiet_db: Optional[float] = None  # 無音とみなす大きさ（dBFS）。None は録音ごとに自動（雑音 + 6 dB）
 
     def validate(self) -> None:
         if self.volume == VOL_GAIN and not GAIN_RANGE[0] <= self.gain_db <= GAIN_RANGE[1]:
@@ -96,6 +98,8 @@ class Effects:
             raise ValueError("切り取りの終わりは、始まりより後にしてください")
         if self.split_minutes and not 0.5 <= self.split_minutes <= 600:
             raise ValueError("分割は 0.5〜600 分ごとで指定してください")
+        if self.quiet_db is not None and not QUIET_RANGE[0] <= self.quiet_db <= QUIET_RANGE[1]:
+            raise ValueError(f"無音とみなす大きさは {QUIET_RANGE[0]:.0f}〜{QUIET_RANGE[1]:.0f} dB で指定してください")
 
     @property
     def cutting(self) -> bool:
@@ -123,6 +127,8 @@ class Effects:
             parts.append("無音を詰める（途中も）" if self.trim == TRIM_PAUSES else "頭と終わりの無音を切る")
         if self.gate:
             parts.append(f"ノイズゲート {self.gate_db:.0f} dB")
+        if (self.trim or self.gate) and self.quiet_db is not None:
+            parts.append(f"無音とみなす大きさ {self.quiet_db:.0f} dB")
         if self.volume == VOL_BOOST:
             parts.append(f"小さい声を聞きやすく（強さ {boost.clamp_level(self.level)}）")
         elif self.volume == VOL_NORMALIZE:
@@ -138,7 +144,7 @@ class Effects:
     def for_preview(self) -> "Effects":
         """試しに聴く用（時間を変える加工は外す）。"""
         return Effects(volume=self.volume, level=self.level, gain_db=self.gain_db, gate=self.gate,
-                       gate_db=self.gate_db, channels=self.channels)
+                       gate_db=self.gate_db, channels=self.channels, quiet_db=self.quiet_db)
 
 
 SUFFIX = "_加工"
@@ -167,11 +173,11 @@ def parse_time(text: str) -> Optional[float]:
 def format_time(seconds: Optional[float]) -> str:
     if seconds is None:
         return ""
-    whole = int(seconds)
-    rest = seconds - whole
+    tenths = int(round(max(0.0, seconds) * 10))  # 0.1 秒に丸めてから分ける（4.99 秒 → 0:05.0。繰り上がりを落とさない）
+    whole, tenth = divmod(tenths, 10)
     text = f"{whole // 3600}:{whole // 60 % 60:02d}:{whole % 60:02d}" if whole >= 3600 else \
         f"{whole // 60}:{whole % 60:02d}"
-    return text + (f"{rest:.1f}"[1:] if rest >= 0.05 else "")
+    return text + (f".{tenth}" if tenth else "")
 
 
 def out_channels(source_channels: int, mode: str) -> int:
@@ -241,6 +247,7 @@ class Plan:
     active: List[bool]  # 声がある所か
     segment_frames: int  # 分割の長さ（0 は分けない）
     notes: List[str] = field(default_factory=list)
+    quiet_db: float = boost.SILENCE_DB  # 無音とみなした大きさ（これ以下を無音・雑音だけの所とした）
 
     def typical_gain_db(self) -> float:
         picked = [g for g, a, k in zip(self.gains_db, self.active, self.keep) if a and k] or \
@@ -273,7 +280,7 @@ def make_plan(peaks: List[int], squares: List[float], frames: List[int], rate: i
     fast = boost.envelope(list(squares), block, FAST_ENV_SECONDS)
     heard = [e for e, k in zip(fast, keep) if k and e > boost.SILENCE_DB]
     noise = boost._percentile(heard, 0.1)
-    quiet_line = max(noise + boost.GATE_DB, boost.SILENCE_DB)
+    quiet_line = effects.quiet_db if effects.quiet_db is not None else max(noise + boost.GATE_DB, boost.SILENCE_DB)
     silent = [e <= quiet_line for e in fast]
     active = [e > noise + boost.SPEECH_ABOVE_NOISE_DB and e > boost.SILENCE_DB for e in env]
     speech_values = [e for e, a, k in zip(env, active, keep) if a and k] or \
@@ -371,7 +378,7 @@ def make_plan(peaks: List[int], squares: List[float], frames: List[int], rate: i
     segment = int(effects.split_minutes * 60 * rate) if effects.split_minutes else 0
     if segment and sum(frames[k] for k in kept) / segment > MAX_SEGMENTS:
         raise ValueError(f"分割すると {MAX_SEGMENTS} 個を超えます。分割の長さを長くしてください")
-    return Plan(keep, gains, gains_db, noise, speech, active, segment, notes)
+    return Plan(keep, gains, gains_db, noise, speech, active, segment, notes, quiet_line)
 
 
 def _gate_curve(silent: List[bool], block: float, depth: float) -> List[float]:
@@ -448,48 +455,61 @@ def _decide(items: List[boost.AudioInfo], effects: Effects) -> Tuple[str, int, i
     return kind, rate, channels, rates, notes
 
 
-def process(items: List[boost.AudioInfo], folder: Path, effects: Effects, cancel=None,
-            step: Optional[Step] = None) -> List[Output]:
-    """加工して folder に保存する（元のファイルは変えない）。結合のときは items を順につなぐ。"""
-    effects.validate()
-    kind, rate, channels, rates, notes = _decide(items, effects)
+def _measure(items: List[boost.AudioInfo], rates: List[Optional[int]], mode: str, rate: int, channels: int,
+             cancel=None, step: Optional[Step] = None, share: float = 0.35) -> Stats:
+    """1 回目：全部のファイルを読んで、かたまりごとの大きさを測る。"""
+    stats = Stats(rate, channels)
     total = sum(max(0.1, i.seconds) for i in items)
+    done, last_index = 0, -1
+    every = max(1, int(2.0 / (boost.block_frames(rate) / rate)))
+    for count, (index, block, got_rate) in enumerate(_iterate(items, rates, mode, channels)):
+        if got_rate != rate:
+            raise AudioDecodeError(f"{items[index].path.name} の周波数（{got_rate:,} Hz）がほかと違うため、つなげません")
+        if index != last_index:
+            stats.starts.append(len(stats.peaks))
+            last_index = index
+        peak, square = pcm.block_stats(block)
+        stats.peaks.append(peak)
+        stats.squares.append(square)
+        frames = len(block) // (2 * channels)
+        stats.frames.append(frames)
+        done += frames
+        if count % every == 0:
+            check_cancel(cancel)
+            if step:
+                step(share * min(1.0, done / rate / total), f"音の大きさを調べています（{format_time(done / rate)}）")
+    if not stats.peaks:
+        raise AudioDecodeError("音のデータがありません（0 秒）")
+    return stats
 
-    def measure(rates_now: List[Optional[int]]) -> Stats:
-        stats = Stats(rate, channels)
-        done, last_index = 0, -1
-        every = max(1, int(2.0 / (boost.block_frames(rate) / rate)))
-        for count, (index, block, got_rate) in enumerate(_iterate(items, rates_now, effects.channels, channels)):
-            if got_rate != rate:
-                raise AudioDecodeError(f"{items[index].path.name} の周波数（{got_rate:,} Hz）がほかと違うため、つなげません")
-            if index != last_index:
-                stats.starts.append(len(stats.peaks))
-                last_index = index
-            peak, square = pcm.block_stats(block)
-            stats.peaks.append(peak)
-            stats.squares.append(square)
-            frames = len(block) // (2 * channels)
-            stats.frames.append(frames)
-            done += frames
-            if count % every == 0:
-                check_cancel(cancel)
-                if step:
-                    step(0.35 * min(1.0, done / rate / total), f"音の大きさを調べています（{format_time(done / rate)}）")
-        return stats
 
+def measure(items: List[boost.AudioInfo], effects: Effects, cancel=None, step: Optional[Step] = None,
+            share: float = 0.35) -> Tuple[Stats, str, List[Optional[int]], List[str]]:
+    """保存の形式などを決めて、1 回目（大きさを測る）をする。(測った結果, 形式, ファイルごとの周波数, お知らせ)。
+
+    波形の表示（gui/waveform_window.py）も、保存と同じこの結果を使う（見たものと保存するものが同じになる）。
+    """
+    kind, rate, channels, rates, notes = _decide(items, effects)
     try:
-        stats = measure(rates)
+        stats = _measure(items, rates, effects.channels, rate, channels, cancel, step, share)
     except AudioError:
         if all(r is None for r in rates) or effects.join:
             raise
         notes.append(f"{kind.upper()} にできない周波数（{items[0].rate:,} Hz）のため、WAV で保存しました")
         kind, rate, rates = boost.WAV, items[0].rate, [None] * len(items)
-        stats = measure(rates)
-    if not stats.peaks:
-        raise AudioDecodeError("音のデータがありません（0 秒）")
-    plan = make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), rate, effects)
-    notes += plan.notes
+        stats = _measure(items, rates, effects.channels, rate, channels, cancel, step, share)
+    return stats, kind, rates, notes
+
+
+def process(items: List[boost.AudioInfo], folder: Path, effects: Effects, cancel=None,
+            step: Optional[Step] = None) -> List[Output]:
+    """加工して folder に保存する（元のファイルは変えない）。結合のときは items を順につなぐ。"""
+    effects.validate()
+    stats, kind, rates, notes = measure(items, effects, cancel, step)
+    plan = make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+    notes = notes + plan.notes
     check_cancel(cancel)
+    total = sum(max(0.1, i.seconds) for i in items)
     return _write(items, rates, stats, plan, kind, Path(folder), effects, notes, cancel, step, total)
 
 
