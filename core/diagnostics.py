@@ -35,6 +35,7 @@ W_NOT_AN_IMAGE = "W304"  # 拡張子は画像だが、中身が画像ではな�
 W_NOT_AUDIO = "W305"  # 拡張子は音声だが、中身が音声ではない
 S_UNSUPPORTED = "S001"  # 対象外の形式
 S_APPLEDOUBLE = "S002"  # macOS の付随ファイル
+S_PARTIAL = "S003"  # このツールの書きかけの一時ファイル（強制終了などで残ったもの）
 
 # コード → (見出し, よくある原因, 対処の目安)
 CATALOG: Dict[str, Tuple[str, List[str], str]] = {

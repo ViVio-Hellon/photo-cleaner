@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
+from array import array
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -190,35 +191,38 @@ def _percentile(values: List[float], part: float) -> float:
     return ordered[min(len(ordered) - 1, max(0, int(round(part * (len(ordered) - 1)))))]
 
 
-def envelope(mean_squares: List[float], block_seconds: float, seconds: float = ENV_SECONDS) -> List[float]:
-    """音の大きさの移り変わり（seconds の幅でならした大きさ・dBFS）。"""
+def envelope(mean_squares, block_seconds: float, seconds: float = ENV_SECONDS) -> "array":
+    """音の大きさの移り変わり（seconds の幅でならした大きさ・dBFS）。array で返す（長い録音でもメモリを抑える）。"""
     n = len(mean_squares)
     half = max(1, int(seconds / block_seconds / 2))
-    prefix = [0.0]
-    for value in mean_squares:
-        prefix.append(prefix[-1] + value)
-    out = []
+    prefix = array("d", [0.0]) * (n + 1)
+    total = 0.0
+    for i in range(n):
+        total += mean_squares[i]
+        prefix[i + 1] = total
+    out = array("d", [0.0]) * n
     for i in range(n):
         lo, hi = max(0, i - half), min(n, i + half + 1)
-        out.append(_db((prefix[hi] - prefix[lo]) / (hi - lo)))
+        out[i] = _db((prefix[hi] - prefix[lo]) / (hi - lo))
     return out
 
 
-def boost_curve(env: List[float], noise: float, speech: float, level: int = DEFAULT_LEVEL) -> List[float]:
+def boost_curve(env, noise: float, speech: float, level: int = DEFAULT_LEVEL) -> "array":
     """「小さい声を聞きやすく」の、かたまりごとの倍率（dB。割れないよう抑える前）。"""
     i = clamp_level(level) - 1
     if speech <= SILENCE_DB:
-        return [0.0] * len(env)  # 無音
+        return array("d", [0.0]) * len(env)  # 無音
     base = max(0.0, min(_MAX_GAIN_DB[i], _TARGET_DB[i] - speech))
     leveling, max_gain = _LEVELING[i], base + _LEVEL_EXTRA_DB[i]
     gate = noise + GATE_DB
-    out = []
-    for e in env:
+    out = array("d", [0.0]) * len(env)
+    for k in range(len(env)):
+        e = env[k]
         desired = base + leveling * (speech - max(e, gate))
         if e < gate:  # 雑音だけの所：話し声より上げない（雑音の大きさに近いほど base に近づける）
             fade = max(0.0, (e - noise) / GATE_DB)
             desired = base + (desired - base) * fade
-        out.append(max(MIN_GAIN_DB, min(max_gain, desired)))
+        out[k] = max(MIN_GAIN_DB, min(max_gain, desired))
     return out
 
 

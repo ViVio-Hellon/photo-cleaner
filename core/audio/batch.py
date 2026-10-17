@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Callable, Iterable, List, Optional
 
 from core.audio import boost, effects as fx
-from core.diagnostics import S_APPLEDOUBLE, S_UNSUPPORTED, W_NOT_AUDIO, record_failure, record_notice, write_why_sheet
+from core.diagnostics import (S_APPLEDOUBLE, S_PARTIAL, S_UNSUPPORTED, W_NOT_AUDIO, record_failure, record_notice,
+                              write_why_sheet)
 from core.models import ERROR, SKIPPED, WARNING, FileIssue
 from core.photo_scanner import natural_key
 from utils.file_utils import Cancelled, check_cancel, unique_path
@@ -79,6 +80,12 @@ def collect_audio(sources: Iterable[Path], recursive: bool = True, cancel: Optio
         if key in seen:
             return
         seen.add(key)
+        if path.name.startswith(".~") and ".partial" in path.name:
+            # 書いている途中で止まった（強制終了・電源断など）ときに残る一時ファイル。中身は途中までなので使わない
+            result.issues.append(record_notice(logger, path, STAGE_COLLECT, "書きかけの一時ファイル（前に途中で止まったもの）"
+                                               "のため対象外です。消してかまいません", SKIPPED, S_PARTIAL))
+            result.skipped += 1
+            return
         if path.name.startswith("._"):
             result.issues.append(record_notice(logger, path, STAGE_COLLECT, "macOS の付随ファイルのため対象外です",
                                                SKIPPED, S_APPLEDOUBLE))

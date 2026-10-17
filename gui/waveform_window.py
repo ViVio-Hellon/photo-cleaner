@@ -248,7 +248,7 @@ class WaveformWindow(tk.Toplevel):
 
         def work() -> None:
             try:
-                plan = fx.make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+                plan = fx.make_plan(stats.peaks, stats.squares, stats.frames, stats.rate, effects)
                 self.events.put(("planned", generation, wf.build(stats, plan), plan, effects))
             except ValueError as exc:
                 self.events.put(("plan_failed", generation, str(exc)))
@@ -466,7 +466,7 @@ class WaveformWindow(tk.Toplevel):
         points: List[float] = []
         for x in range(w):
             k = min(wave.blocks - 1, a + (b - a) * x // w + max(0, (b - a) // w // 2))
-            g = wave.gains_db[k]
+            g = wave.gain_at(k)
             if g is None:
                 if len(points) >= 4:
                     canvas.create_line(*points, fill=GAIN, width=2)
@@ -581,7 +581,7 @@ class WaveformWindow(tk.Toplevel):
         lo, hi = k, max(k + 1, int(k + (b - a) / max(1, w)))
         text = f"{fx.format_time(k * bs)}　編集前 {wf.square_db(sum(self.stats.squares[lo:hi]) / (hi - lo)):.0f} dB"
         if self.wave is not None:
-            if self.wave.gains_db[min(k, self.wave.blocks - 1)] is None:
+            if self.wave.removed(k):
                 text += "　→ 削る所"
             else:
                 j = self.wave.keep_prefix[min(k, self.wave.blocks)]
@@ -589,7 +589,7 @@ class WaveformWindow(tk.Toplevel):
                 if jj > j:
                     after = sum(self.wave.after_squares[j:jj]) / (jj - j)
                     text += (f"　→ 編集後 {fx.format_time(j * bs)} の所 {wf.square_db(after):.0f} dB"
-                             f"（倍率 {self.wave.gains_db[min(k, self.wave.blocks - 1)]:+.1f} dB）")
+                             f"（倍率 {self.wave.gain_at(k):+.1f} dB）")
         self.var_hover.set(text)
 
     # ================================================================ 再生
@@ -691,7 +691,7 @@ class WaveformWindow(tk.Toplevel):
         steps = int(elapsed / self.wave.block_seconds)
         if kind == "before":
             k = min(self.wave.blocks - 1, start + steps)
-            j = self.wave.keep_prefix[k] if self.wave.gains_db[k] is not None else None
+            j = self.wave.keep_prefix[k] if not self.wave.removed(k) else None
             return k, j
         j = min(self.wave.after_blocks - 1, self.wave.keep_prefix[start] + steps)
         return self.wave.after_index[j], j
@@ -719,7 +719,7 @@ class WaveformWindow(tk.Toplevel):
         k, j = position if position is not None else (self.cursor, None)
         if k is None:
             return
-        if j is None and wave.gains_db[min(k, wave.blocks - 1)] is not None:
+        if j is None and not wave.removed(k):
             j = wave.keep_prefix[min(k, wave.blocks)]
         a, b = self.view
         w, h = self._size(self.before)

@@ -109,7 +109,9 @@ def from_float(data: bytes, width: int) -> bytes:
     values.frombytes(bytes(data[:usable]))
     if sys.byteorder == "big":
         values.byteswap()
-    out = array("h", [32767 if v >= 1.0 else -32768 if v <= -1.0 else int(round(v * 32767)) for v in values])
+    # NaN（壊れた値）は無音として読む（v != v は NaN のときだけ真）
+    out = array("h", [32767 if v >= 1.0 else -32768 if v <= -1.0 else 0 if v != v else int(round(v * 32767))
+                      for v in values])
     if sys.byteorder == "big":
         out.byteswap()
     return out.tobytes()

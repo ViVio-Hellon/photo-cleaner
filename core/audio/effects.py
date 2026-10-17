@@ -239,19 +239,19 @@ def _iterate(items: List[boost.AudioInfo], rates: List[Optional[int]], mode: str
 
 @dataclass
 class Plan:
-    keep: List[bool]
+    keep: bytearray  # かたまりごとに 1（残す）か 0（削る）
     gains: array  # かたまりごとの倍率（1/4096 単位。残さないかたまりは 0）
-    gains_db: List[float]
+    gains_db: array
     noise_db: float
     speech_db: float
-    active: List[bool]  # 声がある所か
+    active: bytearray  # 声がある所か（1 か 0）
     segment_frames: int  # 分割の長さ（0 は分けない）
     notes: List[str] = field(default_factory=list)
     quiet_db: float = boost.SILENCE_DB  # 無音とみなした大きさ（これ以下を無音・雑音だけの所とした）
 
     def typical_gain_db(self) -> float:
-        picked = [g for g, a, k in zip(self.gains_db, self.active, self.keep) if a and k] or \
-            [g for g, k in zip(self.gains_db, self.keep) if k]
+        picked = _sample(g for g, a, k in zip(self.gains_db, self.active, self.keep) if a and k) or \
+            _sample(g for g, k in zip(self.gains_db, self.keep) if k)
         return boost._percentile(picked, 0.5) if picked else 0.0
 
     @property
@@ -259,44 +259,52 @@ class Plan:
         return sum(self.keep)
 
 
-def make_plan(peaks: List[int], squares: List[float], frames: List[int], rate: int, effects: Effects) -> Plan:
-    """かたまりごとに、残すかと倍率を決める（このモジュールの説明の「計算」）。"""
+def make_plan(peaks, squares, frames, rate: int, effects: Effects) -> Plan:
+    """かたまりごとに、残すかと倍率を決める（このモジュールの説明の「計算」）。
+
+    長い録音（8 時間で約 580 万かたまり）でもメモリを使いすぎないよう、かたまりごとの数は array（1 個 8 バイト）
+    と bytearray（1 個 1 バイト）に持ち、使い終わったものはすぐに捨てる。peaks・squares・frames は array のまま渡す。
+    """
     n = len(peaks)
     block = boost.block_frames(rate) / rate
     notes: List[str] = []
-    times, t = [], 0
-    for f in frames:
-        times.append(t / rate)
-        t += f
-    keep = [True] * n
+    keep = bytearray(b"\x01") * n
+    total_frames = sum(frames)
     if effects.cutting:  # 切り取り
         start = effects.cut_start or 0.0
         end = effects.cut_end if effects.cut_end is not None else float("inf")
-        keep = [start <= times[k] < end for k in range(n)]
+        t = 0
+        for k in range(n):
+            keep[k] = start <= t / rate < end
+            t += frames[k]
         if not any(keep):
-            raise ValueError(f"切り取りの範囲（{effects.describe()}）に音がありません（長さ {format_time(t / rate)}）")
+            raise ValueError(f"切り取りの範囲（{effects.describe()}）に音がありません（長さ {format_time(total_frames / rate)}）")
 
-    env = boost.envelope(list(squares), block)
-    fast = boost.envelope(list(squares), block, FAST_ENV_SECONDS)
-    heard = [e for e, k in zip(fast, keep) if k and e > boost.SILENCE_DB]
-    noise = boost._percentile(heard, 0.1)
+    env = boost.envelope(squares, block)
+    fast = boost.envelope(squares, block, FAST_ENV_SECONDS)
+    noise = boost._percentile(_sample(fast[k] for k in range(n) if keep[k] and fast[k] > boost.SILENCE_DB), 0.1)
     quiet_line = effects.quiet_db if effects.quiet_db is not None else max(noise + boost.GATE_DB, boost.SILENCE_DB)
-    silent = [e <= quiet_line for e in fast]
-    active = [e > noise + boost.SPEECH_ABOVE_NOISE_DB and e > boost.SILENCE_DB for e in env]
-    speech_values = [e for e, a, k in zip(env, active, keep) if a and k] or \
-        [e for e, k in zip(env, keep) if k and e > boost.SILENCE_DB]
+    silent = bytearray(e <= quiet_line for e in fast)
+    del fast
+    active = bytearray(e > noise + boost.SPEECH_ABOVE_NOISE_DB and e > boost.SILENCE_DB for e in env)
+    speech_values = _sample(env[k] for k in range(n) if active[k] and keep[k]) or \
+        _sample(env[k] for k in range(n) if keep[k] and env[k] > boost.SILENCE_DB)
     speech = boost._percentile(speech_values, 0.6)
+    del speech_values
 
-    joins: List[int] = []  # 無音を詰めたつなぎ目（残す並びの中の位置）
     if effects.trim:
-        order = [k for k in range(n) if keep[k]]
-        loud = [i for i, k in enumerate(order) if not silent[k]]
-        if not loud:
+        order = array("l", (k for k in range(n) if keep[k]))
+        first_loud = next((i for i in range(len(order)) if not silent[order[i]]), None)
+        if first_loud is None:
             notes.append("無音だけのため、無音を詰めませんでした")
         else:
+            last_loud = next(i for i in range(len(order) - 1, -1, -1) if not silent[order[i]])
             margin = int(TRIM_MARGIN / block)
-            first, last = max(0, loud[0] - margin), min(len(order) - 1, loud[-1] + margin)
-            removed = set(order[:first]) | set(order[last + 1:])
+            first, last = max(0, first_loud - margin), min(len(order) - 1, last_loud + margin)
+            removed = 0
+            for i in list(range(first)) + list(range(last + 1, len(order))):
+                keep[order[i]] = 0
+                removed += 1
             if effects.trim == TRIM_PAUSES:
                 min_run, keep_run = int(PAUSE_MIN / block), int(PAUSE_KEEP / block)
                 i = first
@@ -306,97 +314,155 @@ def make_plan(peaks: List[int], squares: List[float], frames: List[int], rate: i
                         while j + 1 <= last and silent[order[j + 1]]:
                             j += 1
                         if j - i + 1 > min_run:
-                            removed.update(order[i + keep_run:j + 1 - keep_run])
+                            for m in range(i + keep_run, j + 1 - keep_run):
+                                keep[order[m]] = 0
+                                removed += 1
                         i = j + 1
                     else:
                         i += 1
-            for k in removed:
-                keep[k] = False
-            kept = [k for k in range(n) if keep[k]]
-            joins = [i for i in range(1, len(kept)) if kept[i] - kept[i - 1] > 1]
-            cut_seconds = len(removed) * block
+            cut_seconds = removed * block
             if cut_seconds >= 0.05:
                 notes.append(f"無音を {format_time(cut_seconds)} 詰めました")
+        del order
 
-    # 音量（ノイズゲートを掛けたあとの音に対して決める）
+    # 音量（ノイズゲートを掛けたあとの音に対して決める）。gains_db に足し込んでいく
     attack = boost.ATTACK_DB_PER_SECOND * block
     release = boost.RELEASE_DB_PER_SECOND * block
-    gate_db = [0.0] * n
-    if effects.gate:
-        gate_db = _gate_curve(silent, block, effects.gate_db)
+    gate_db = _gate_curve(silent, block, effects.gate_db) if effects.gate else None
+    del silent
     if effects.volume == VOL_BOOST:
-        volume = boost.boost_curve(env, noise, speech, effects.level)
+        gains_db = boost.boost_curve(env, noise, speech, effects.level)
         for k in range(n - 2, -1, -1):
-            volume[k] = min(volume[k], volume[k + 1] + attack)
+            if gains_db[k] > gains_db[k + 1] + attack:
+                gains_db[k] = gains_db[k + 1] + attack
         for k in range(1, n):
-            volume[k] = min(volume[k], volume[k - 1] + release)
-    elif effects.volume == VOL_NORMALIZE:
-        loudest = max((peaks[k] * 10 ** (gate_db[k] / 20) for k in range(n) if keep[k]), default=0)
-        if loudest <= 0:
-            volume = [0.0] * n
-            notes.append("無音のため、ノーマライズしませんでした")
-        else:
-            gain = boost.CEILING_DB - 20 * math.log10(loudest / pcm.FULL_SCALE)
-            if gain > NORMALIZE_LIMIT_DB:
-                notes.append(f"とても小さい録音のため、上げる量を {NORMALIZE_LIMIT_DB:.0f} dB までにしました")
-                gain = NORMALIZE_LIMIT_DB
-            volume = [gain] * n
-    elif effects.volume == VOL_GAIN:
-        volume = [float(effects.gain_db)] * n
+            if gains_db[k] > gains_db[k - 1] + release:
+                gains_db[k] = gains_db[k - 1] + release
     else:
-        volume = [0.0] * n
-    planned = [v + g for v, g in zip(volume, gate_db)]
+        value = 0.0
+        if effects.volume == VOL_NORMALIZE:
+            loudest = max((peaks[k] * (10 ** (gate_db[k] / 20) if gate_db is not None else 1.0)
+                           for k in range(n) if keep[k]), default=0)
+            if loudest <= 0:
+                notes.append("無音のため、ノーマライズしませんでした")
+            else:
+                value = boost.CEILING_DB - 20 * math.log10(loudest / pcm.FULL_SCALE)
+                if value > NORMALIZE_LIMIT_DB:
+                    notes.append(f"とても小さい録音のため、上げる量を {NORMALIZE_LIMIT_DB:.0f} dB までにしました")
+                    value = NORMALIZE_LIMIT_DB
+        elif effects.volume == VOL_GAIN:
+            value = float(effects.gain_db)
+        gains_db = array("d", [value]) * n
+    del env
+    if gate_db is not None:
+        for k in range(n):
+            gains_db[k] += gate_db[k]
+        del gate_db
 
     # 割れないよう抑える量（先読みして少しずつ下げ、ゆっくり戻す）
     ceiling = pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20)
     # 上げない所（倍率 0 dB 以下）は割れないので抑えない。元から -1 dB を超えている所も、元の大きさまでは残す
-    reduce = [min(0.0, max(20 * math.log10(ceiling / peaks[k]), min(planned[k], 0.0)) - planned[k])
-              if peaks[k] > 0 else 0.0 for k in range(n)]
+    reduce = array("d", (min(0.0, max(20 * math.log10(ceiling / peaks[k]), min(gains_db[k], 0.0)) - gains_db[k])
+                         if peaks[k] > 0 else 0.0 for k in range(n)))
     for k in range(n - 2, -1, -1):
-        reduce[k] = min(reduce[k], reduce[k + 1] + attack)
+        if reduce[k] > reduce[k + 1] + attack:
+            reduce[k] = reduce[k + 1] + attack
     for k in range(1, n):
-        reduce[k] = min(reduce[k], reduce[k - 1] + release)
-    gains_db = [p + r for p, r in zip(planned, reduce)]
+        if reduce[k] > reduce[k - 1] + release:
+            reduce[k] = reduce[k - 1] + release
+    for k in range(n):
+        gains_db[k] += reduce[k]
+    del reduce
 
+    gains = array("l", (int(pcm.GAIN_ONE * 10 ** (gains_db[k] / 20)) if keep[k] else 0 for k in range(n)))
     # フェード・つなぎ目（音を小さくするだけなので、割れることはない）
-    factor = [1.0] * n
-    kept = [k for k in range(n) if keep[k]]
-    fade_in, fade_out = int(effects.fade_in / block), int(effects.fade_out / block)
-    for i in range(min(fade_in, len(kept))):
-        factor[kept[i]] *= (i + 0.5) / fade_in
-    for i in range(min(fade_out, len(kept))):
-        factor[kept[len(kept) - 1 - i]] *= (i + 0.5) / fade_out
-    for j in joins:
-        for m in range(JOIN_RAMP_BLOCKS):
-            part = (m + 1) / (JOIN_RAMP_BLOCKS + 1)
-            if j - 1 - m >= 0:
-                factor[kept[j - 1 - m]] *= part
-            if j + m < len(kept):
-                factor[kept[j + m]] *= part
-    gains = array("l", (int(pcm.GAIN_ONE * 10 ** (g / 20) * f) if k else 0
-                        for g, f, k in zip(gains_db, factor, keep)))
+    _shape(gains, keep, int(effects.fade_in / block), int(effects.fade_out / block))
     segment = int(effects.split_minutes * 60 * rate) if effects.split_minutes else 0
-    if segment and sum(frames[k] for k in kept) / segment > MAX_SEGMENTS:
+    if segment and sum(frames[k] for k in range(n) if keep[k]) / segment > MAX_SEGMENTS:
         raise ValueError(f"分割すると {MAX_SEGMENTS} 個を超えます。分割の長さを長くしてください")
     return Plan(keep, gains, gains_db, noise, speech, active, segment, notes, quiet_line)
 
 
-def _gate_curve(silent: List[bool], block: float, depth: float) -> List[float]:
-    """ノイズゲートの倍率（dB）。声の少し前から開き、声が終わってもしばらく開いておく。"""
+def _sample(values, limit: int = 200_000) -> List[float]:
+    """割合（何パーセントの所）を求めるための値。多すぎるときは間引く（並べ替えのメモリを抑える）。"""
+    picked = array("d", values)
+    if len(picked) <= limit:
+        return list(picked)
+    step = len(picked) / limit
+    return [picked[int(i * step)] for i in range(limit)]
+
+
+def _shape(gains: array, keep: bytearray, fade_in: int, fade_out: int) -> None:
+    """フェードと、無音を詰めたつなぎ目を絞る（倍率に掛ける）。"""
+    n = len(keep)
+
+    def scale(k: int, part: float) -> None:
+        gains[k] = int(gains[k] * part)
+
+    if fade_in:
+        count = 0
+        for k in range(n):
+            if keep[k]:
+                if count >= fade_in:
+                    break
+                scale(k, (count + 0.5) / fade_in)
+                count += 1
+    if fade_out:
+        count = 0
+        for k in range(n - 1, -1, -1):
+            if keep[k]:
+                if count >= fade_out:
+                    break
+                scale(k, (count + 0.5) / fade_out)
+                count += 1
+    previous = -1
+    for k in range(n):  # つなぎ目：前に残したかたまりから飛んでいる所
+        if not keep[k]:
+            continue
+        if previous >= 0 and k - previous > 1:
+            before, after = [], []
+            m = previous
+            while m >= 0 and len(before) < JOIN_RAMP_BLOCKS:
+                if keep[m]:
+                    before.append(m)
+                m -= 1
+            m = k
+            while m < n and len(after) < JOIN_RAMP_BLOCKS:
+                if keep[m]:
+                    after.append(m)
+                m += 1
+            for i, b in enumerate(before):
+                scale(b, (i + 1) / (JOIN_RAMP_BLOCKS + 1))
+            for i, a in enumerate(after):
+                scale(a, (i + 1) / (JOIN_RAMP_BLOCKS + 1))
+        previous = k
+
+
+def _gate_curve(silent: bytearray, block: float, depth: float) -> array:
+    """ノイズゲートの倍率（dB）。声の少し前から開き、声が終わってもしばらく開いておく（長さに比例する時間で計算）。"""
     n = len(silent)
     early, hold = int(GATE_OPEN_EARLY / block), int(GATE_HOLD / block)
-    open_ = [False] * n
-    for k in range(n):
+    curve = array("d", [depth]) * n
+    last = -10 ** 9
+    for k in range(n):  # 声のあと hold までは開いておく
         if not silent[k]:
-            for j in range(max(0, k - early), min(n, k + hold + 1)):
-                open_[j] = True
-    curve = [0.0 if o else depth for o in open_]
+            last = k
+        if k - last <= hold:
+            curve[k] = 0.0
+    following = 10 ** 9
+    for k in range(n - 1, -1, -1):  # 声の early 前から開く
+        if not silent[k]:
+            following = k
+        if following - k <= early:
+            curve[k] = 0.0
     up = -depth / max(1.0, GATE_OPEN_SECONDS / block)
     down = -depth / max(1.0, GATE_CLOSE_SECONDS / block)
     for k in range(n - 2, -1, -1):  # 開くのは先回りして（声の頭を切らない）
-        curve[k] = max(curve[k], curve[k + 1] - up)
+        if curve[k] < curve[k + 1] - up:
+            curve[k] = curve[k + 1] - up
     for k in range(1, n):  # 閉じるのはゆっくり
-        curve[k] = max(curve[k], curve[k - 1] - down)
+        if curve[k] < curve[k - 1] - down:
+            curve[k] = curve[k - 1] - down
     return curve
 
 
@@ -506,7 +572,7 @@ def process(items: List[boost.AudioInfo], folder: Path, effects: Effects, cancel
     """加工して folder に保存する（元のファイルは変えない）。結合のときは items を順につなぐ。"""
     effects.validate()
     stats, kind, rates, notes = measure(items, effects, cancel, step)
-    plan = make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+    plan = make_plan(stats.peaks, stats.squares, stats.frames, stats.rate, effects)
     notes = notes + plan.notes
     check_cancel(cancel)
     total = sum(max(0.1, i.seconds) for i in items)
@@ -531,17 +597,25 @@ class _Segment:
         self.squares: List[float] = []
         self.peak = 0
         self.pending = bytearray()
+        try:
+            self._open_writer(folder, base, kind, part, rate, channels, notes)
+        except BaseException:  # 書き始められなかったときも、書きかけを残さない
+            self._remove_temp()
+            raise
+
+    def _open_writer(self, folder: Path, base: str, kind: str, part: int, rate: int, channels: int,
+                     notes: List[str]) -> None:
         if kind == boost.WAV:
             self.writer = wav.WavWriter(self.temp, rate, channels)
-        else:
-            try:
-                self.writer = mf.Writer(self.temp, kind, rate, channels)
-            except AudioError as exc:  # この PC に書き出しの機能が無い・この組み合わせに対応していない
-                self._remove_temp()
-                notes.append(f"{kind.upper()} に書き出せないため、WAV で保存しました（{exc}）")
-                self.kind = boost.WAV
-                self.final, self.temp = _names(folder, base, boost.WAV, part)
-                self.writer = wav.WavWriter(self.temp, rate, channels)
+            return
+        try:
+            self.writer = mf.Writer(self.temp, kind, rate, channels)
+        except AudioError as exc:  # この PC に書き出しの機能が無い・この組み合わせに対応していない
+            self._remove_temp()
+            notes.append(f"{kind.upper()} に書き出せないため、WAV で保存しました（{exc}）")
+            self.kind = boost.WAV
+            self.final, self.temp = _names(folder, base, boost.WAV, part)
+            self.writer = wav.WavWriter(self.temp, rate, channels)
 
     def write(self, data: bytes, flush_bytes: int) -> None:
         self.pending += data

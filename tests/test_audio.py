@@ -1,5 +1,6 @@
 """音声の音量を上げる機能のテスト（標準ライブラリだけで作った WAV で確かめる）。"""
 
+import errno
 import hashlib
 import math
 import random
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 from array import array
 from pathlib import Path
+from unittest import mock
 
 from core import diagnostics as dg
 from core.audio import batch, boost, effects as fx, mf, pcm, wav, waveform as wf
@@ -427,7 +429,7 @@ class WaveformTest(unittest.TestCase):
 
     def plan(self, effects):
         stats, _, _, _ = fx.measure([self.info], effects)
-        plan = fx.make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+        plan = fx.make_plan(stats.peaks, stats.squares, stats.frames, stats.rate, effects)
         return stats, plan, wf.build(stats, plan)
 
     def test_after_matches_what_is_saved(self):
@@ -441,7 +443,8 @@ class WaveformTest(unittest.TestCase):
         self.assertEqual(wave.after_blocks, sum(plan.keep))
         self.assertEqual(wave.keep_prefix[-1], wave.after_blocks)
         removed = [k for k in range(wave.blocks) if not plan.keep[k]]
-        self.assertTrue(all(wave.gains_db[k] is None for k in removed))
+        self.assertTrue(all(wave.removed(k) for k in removed))
+        self.assertFalse(any(wave.removed(k) for k in range(wave.blocks) if plan.keep[k]))
         # 編集前の範囲と編集後の範囲の対応
         j0, j1 = wave.after_range(0, wave.blocks)
         self.assertEqual((j0, j1), (0, wave.after_blocks))
@@ -493,7 +496,7 @@ class ClipTest(unittest.TestCase):
     def prepared(self, effects, items=None):
         items = items or [self.info]
         stats, _, rates, _ = fx.measure(items, effects)
-        plan = fx.make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+        plan = fx.make_plan(stats.peaks, stats.squares, stats.frames, stats.rate, effects)
         return items, rates, stats, plan
 
     def test_before_clip_is_the_original_from_that_place(self):
@@ -525,6 +528,125 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(clip, second_values[100 * bf:100 * bf + self.rate])
         across = pcm.to_array(fx.render_clip(items, rates, stats, plan, fx.CH_KEEP, stats.starts[1] - 100, 1.0, False))
         self.assertEqual(across, self.values[-100 * bf:] + second_values[:self.rate - 100 * bf])  # つなぎ目をまたぐ
+
+
+class RobustnessTest(unittest.TestCase):
+    """突然死しない・壊さない（点検で見つかったことを、くり返し確かめる）。"""
+
+    rate = 16000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.values = speak_and_pause(60)
+        self.src = write_wav(self.dir / "会議.wav", self.values)
+        self.digest = hashlib.sha256(self.src.read_bytes()).hexdigest()
+        self.info = boost.probe(self.src)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def files(self, folder):
+        return sorted(p.name for p in folder.rglob("*")) if folder.exists() else []
+
+    def test_absurd_header_values_are_refused_and_leave_nothing(self):
+        data = bytearray(self.src.read_bytes())
+        data[24:28] = struct.pack("<I", 0x7FFFFFFF)  # 周波数がありえない値
+        bad = self.dir / "壊れた.wav"
+        bad.write_bytes(bytes(data))
+        with self.assertRaises(AudioDecodeError):
+            wav.probe(bad)
+        with self.assertRaises(boost.AudioEncodeError):
+            wav.WavWriter(self.dir / "x.wav", 0x7FFFFFFF, 1)
+        self.assertFalse((self.dir / "x.wav").exists())
+
+    def test_nan_and_infinity_in_float_wav_do_not_crash(self):
+        values = array("f", [0.5, float("nan"), float("inf"), -float("inf"), -0.25])
+        self.assertEqual(pcm.to_array(pcm.from_float(values.tobytes(), 4)).tolist(), [16384, 0, 32767, -32768, -8192])
+
+    def test_write_failure_leaves_no_partial_and_keeps_original(self):
+        real = wav.WavWriter.write
+        count = [0]
+
+        def fail(writer, data, at):
+            count[0] += 1
+            if count[0] == at:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real(writer, data)
+        with mock.patch.object(wav.WavWriter, "write", lambda w, d: fail(w, d, 20)):
+            with self.assertRaises(OSError):
+                fx.process([self.info], self.dir / "full", fx.Effects(output=boost.WAV))
+        self.assertEqual(self.files(self.dir / "full"), [])
+        count[0] = 0
+        with mock.patch.object(wav.WavWriter, "write", lambda w, d: fail(w, d, 70)):
+            with self.assertRaises(OSError):  # 分割の 2 つ目で失敗：1 つ目は完成品のまま、書きかけは残さない
+                fx.process([self.info], self.dir / "split", fx.Effects(volume=fx.VOL_NONE, split_minutes=0.5,
+                                                                       output=boost.WAV))
+        self.assertEqual(self.files(self.dir / "split"), ["会議_加工_01.wav"])
+        self.assertEqual(wav.probe(self.dir / "split" / "会議_加工_01.wav").seconds, 30.0)
+        self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), self.digest)
+
+    def test_cancel_and_failed_check_leave_no_partial(self):
+        import threading
+        from utils.file_utils import Cancelled
+        cancel = threading.Event()
+        with self.assertRaises(Cancelled):
+            fx.process([self.info], self.dir / "c", fx.Effects(output=boost.WAV), cancel,
+                       lambda part, text: cancel.set() if part > 0.6 else None)
+        self.assertEqual(self.files(self.dir / "c"), [])
+        with mock.patch.object(boost, "_verify", side_effect=boost.AudioEncodeError("長さが合いません")):
+            with self.assertRaises(boost.AudioEncodeError):
+                fx.process([self.info], self.dir / "v", fx.Effects(output=boost.WAV))
+        self.assertEqual(self.files(self.dir / "v"), [])
+
+    def test_leftover_partial_files_are_not_used_as_input(self):
+        (self.dir / ".~会議_加工.partial.wav").write_bytes(self.src.read_bytes()[:5000])
+        found = batch.collect_audio([self.dir])
+        self.assertEqual([i.path.name for i in found.items], ["会議.wav"])
+        self.assertIn(dg.S_PARTIAL, [i.code for i in found.issues])
+
+    @unittest.skipUnless(hasattr(__import__("signal"), "SIGKILL"), "強制終了のしかたが違う環境")
+    def test_killed_while_writing_never_leaves_a_broken_finished_file(self):
+        import signal
+        import subprocess
+        import sys
+        child = ("import sys; sys.path.insert(0, sys.argv[3])\n"
+                 "from pathlib import Path\nfrom core.audio import boost, effects as fx\n"
+                 "fx.process([boost.probe(Path(sys.argv[1]))], Path(sys.argv[2]), fx.Effects(output=boost.WAV),"
+                 " step=lambda p, t: print(round(p, 3), flush=True))\n")
+        root = str(Path(__file__).resolve().parent.parent)
+        out = self.dir / "killed"
+        proc = subprocess.Popen([sys.executable, "-c", child, str(self.src), str(out), root], stdout=subprocess.PIPE,
+                                text=True)
+        for line in proc.stdout:
+            if float(line) >= 0.5:  # 書いている最中
+                break
+        proc.send_signal(signal.SIGKILL)
+        proc.wait()
+        proc.stdout.close()
+        names = self.files(out)
+        self.assertTrue(all(n.startswith(".~") and ".partial" in n for n in names), names)  # 完成品の名前では残らない
+        self.assertEqual(hashlib.sha256(self.src.read_bytes()).hexdigest(), self.digest)
+
+    def test_gate_curve_is_the_same_as_the_simple_way(self):
+        import random as rnd
+        r = rnd.Random(4)
+        silent = bytearray(r.random() < 0.7 for _ in range(3000))
+        block = 0.005
+        got = fx._gate_curve(silent, block, -20.0)
+        early, hold = int(fx.GATE_OPEN_EARLY / block), int(fx.GATE_HOLD / block)
+        n = len(silent)
+        simple = [-20.0] * n
+        for k in range(n):
+            if not silent[k]:
+                for j in range(max(0, k - early), min(n, k + hold + 1)):
+                    simple[j] = 0.0
+        up, down = 20.0 / max(1.0, fx.GATE_OPEN_SECONDS / block), 20.0 / max(1.0, fx.GATE_CLOSE_SECONDS / block)
+        for k in range(n - 2, -1, -1):
+            simple[k] = max(simple[k], simple[k + 1] - up)
+        for k in range(1, n):
+            simple[k] = max(simple[k], simple[k - 1] - down)
+        self.assertEqual(list(got), simple)
 
 
 class WaveformWindowTest(unittest.TestCase):

@@ -28,10 +28,18 @@ class Waveform:
     after_index: array  # 編集後の j 番目のかたまりが、編集前の何番目か
     after_peaks: array
     after_squares: array
-    gains_db: List[Optional[float]]  # かたまりごとの実際の倍率（dB。残さない所は None）
+    gains_db: array  # かたまりごとの実際の倍率（dB。残さない所は NaN。removed() で確かめる）
     quiet_db: float
     noise_db: float
     segment_blocks: int  # 分割の長さ（かたまりの数。0 は分けない）
+
+    def removed(self, k: int) -> bool:
+        """かたまり k は削る所か。"""
+        g = self.gains_db[max(0, min(k, len(self.gains_db) - 1))]
+        return g != g  # NaN
+
+    def gain_at(self, k: int) -> Optional[float]:
+        return None if self.removed(k) else self.gains_db[max(0, min(k, len(self.gains_db) - 1))]
 
     @property
     def blocks(self) -> int:
@@ -57,7 +65,7 @@ def build(stats, plan) -> Waveform:
     n = len(stats.peaks)
     prefix = array("l", [0]) * (n + 1)
     after_index, after_peaks, after_squares = array("l"), array("l"), array("d")
-    gains_db: List[Optional[float]] = []
+    gains_db = array("d", [float("nan")]) * n
     count = 0
     for k in range(n):
         prefix[k] = count
@@ -67,10 +75,8 @@ def build(stats, plan) -> Waveform:
             after_index.append(k)
             after_peaks.append(int(peak * gain))
             after_squares.append(stats.squares[k] * gain * gain)
-            gains_db.append(20 * math.log10(gain) if gain > 0 else -GAIN_RANGE_DB * 2)
+            gains_db[k] = 20 * math.log10(gain) if gain > 0 else -GAIN_RANGE_DB * 2
             count += 1
-        else:
-            gains_db.append(None)
     prefix[n] = count
     block_seconds = boost.block_frames(stats.rate) / stats.rate
     segment = plan.segment_frames // boost.block_frames(stats.rate) if plan.segment_frames else 0
