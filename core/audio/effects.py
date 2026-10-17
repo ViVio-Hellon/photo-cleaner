@@ -725,3 +725,58 @@ def make_preview(info: boost.AudioInfo, effects: Effects, folder: Optional[Path]
     before = boost._db(sum(before_sq) / len(before_sq)) if before_sq else plan.speech_db
     after = boost._db(sum(after_sq) / len(after_sq)) if after_sq else before
     return Preview(original, processed, best * block_seconds, width * block_seconds, before, after)
+
+
+# ---------------------------------------------------------------- 波形の位置から再生する
+
+CLIP_READ_LIMIT = 20  # 編集後の再生で、削る所を飛ばしながら読む長さの上限（再生の長さの何倍まで）
+
+
+def render_clip(items: List[boost.AudioInfo], rates: List[Optional[int]], stats: Stats, plan: Plan, mode: str,
+                start_block: int, seconds: float, processed: bool, cancel=None) -> bytes:
+    """編集前のかたまり start_block から seconds 秒ぶんの音（16 ビット・stats.channels チャンネル）を作る。
+
+    processed=False … 編集前（左右の変換だけをした音。波形の「編集前」と同じ）
+    processed=True  … 編集後（削る所は飛ばし、倍率を掛ける。保存のときと同じ計算）
+    ファイルの途中から読む（boost.open_at）ので、長い録音の後ろの方でもすぐに作れる。
+    """
+    rate, target = stats.rate, stats.channels
+    n = len(stats.peaks)
+    start_block = max(0, min(start_block, n - 1))
+    want = int(seconds * rate) * target * 2
+    limit = want * CLIP_READ_LIMIT
+    index = max(i for i, s in enumerate(stats.starts) if s <= start_block) if stats.starts else 0
+    local = sum(stats.frames[stats.starts[index]:start_block]) if stats.starts else start_block
+    out = bytearray()
+    read = 0
+    k = start_block
+    for i in range(index, len(items)):
+        with boost.open_at(items[i], local if i == index else 0, rates[i]) as (_, channels, chunks):
+            size = boost.block_frames(rate) * channels * 2
+            for raw in boost._blocks(chunks, size):
+                if k >= n or len(out) >= want or read >= limit:
+                    return bytes(out[:want])
+                block = convert(raw, channels, mode, target)
+                read += len(block)
+                if not processed:
+                    out += block
+                elif plan.keep[k]:
+                    peak = stats.peaks[k]
+                    out += pcm.apply_gain(block, pcm.safe_gain(plan.gains[k], peak), peak)
+                k += 1
+                if k % 200 == 0:
+                    check_cancel(cancel)
+    return bytes(out[:want])
+
+
+def write_clip(data: bytes, rate: int, channels: int, path: Path) -> Path:
+    """再生用の WAV を書く（前のものがあれば置き換える）。"""
+    path = Path(path)
+    if path.exists():
+        path.unlink()
+    writer = wav.WavWriter(path, rate, channels)
+    try:
+        writer.write(data)
+    finally:
+        writer.close()
+    return path

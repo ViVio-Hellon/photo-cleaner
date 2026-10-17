@@ -248,8 +248,20 @@ class Reader:
             return 0.0
         return value.value / 10_000_000 if value.vt == 21 else 0.0  # VT_UI8・100 ナノ秒単位
 
-    def chunks(self) -> Iterator[bytes]:
-        """16 ビットの音を、少しずつ返す（チャンネルは交互に並ぶ）。"""
+    def seek(self, seconds: float) -> None:
+        """読む位置を、seconds 秒の所に移す（途中から再生するとき）。"""
+        position = PROPVARIANT()
+        position.vt = 20  # VT_I8
+        position.value = max(0, int(seconds * 10_000_000))  # 100 ナノ秒単位
+        self.reader.call(8, "SetCurrentPosition", [ctypes.c_void_p, ctypes.c_void_p],
+                         ctypes.create_string_buffer(16), ctypes.byref(position))  # GUID_NULL（時間で指定）
+
+    def chunks(self, start_seconds: Optional[float] = None) -> Iterator[bytes]:
+        """16 ビットの音を、少しずつ返す（チャンネルは交互に並ぶ）。
+
+        start_seconds を渡すと、それより前の分は捨てる（seek は少し手前から読み始めることがあるため）。
+        """
+        frame = 2 * self.channels
         while True:
             index, flags, stamp, sample = ctypes.c_uint32(), ctypes.c_uint32(), ctypes.c_longlong(), ctypes.c_void_p()
             self.reader.call(9, "ReadSample", [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
@@ -260,7 +272,15 @@ class Reader:
             if flags.value & READERF_ERROR:
                 raise AudioDecodeError("音声の読み込みの途中でエラーが起きました（壊れている可能性があります）")
             if sample.value:
-                yield _sample_bytes(_Com(sample.value, "Sample"))
+                data = _sample_bytes(_Com(sample.value, "Sample"))
+                if start_seconds is not None:
+                    early = int((start_seconds - stamp.value / 10_000_000) * self.rate)
+                    if early > 0:
+                        data = data[min(len(data), early * frame):]
+                    if data:
+                        start_seconds = None
+                if data:
+                    yield data
             if flags.value & READERF_ENDOFSTREAM:
                 return
 

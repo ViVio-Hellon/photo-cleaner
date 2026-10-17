@@ -128,6 +128,36 @@ def _open(info: AudioInfo, rate: Optional[int] = None) -> Iterator[Tuple[int, in
         reader.close()
 
 
+@contextmanager
+def open_at(info: AudioInfo, start_frame: int, rate: Optional[int] = None) -> Iterator[Tuple[int, int, Iterator[bytes]]]:
+    """_open と同じだが、start_frame（読み込む周波数での位置）から読む。WAV は位置へ直接、
+    ほかは Windows の音声機能で頭出しする（頭出しできなければ、最初から読んで捨てる）。"""
+    if info.format == "wav":
+        meta = wav.probe(info.path)
+        yield meta.rate, meta.channels, wav.read_chunks(info.path, meta, start_frame=start_frame)
+        return
+    reader = mf.Reader(info.path, rate)
+    try:
+        seconds = start_frame / reader.rate
+        try:
+            reader.seek(seconds)
+            chunks = reader.chunks(seconds)
+        except Exception:
+            chunks = _skip(reader.chunks(), start_frame * 2 * reader.channels)
+        yield reader.rate, reader.channels, chunks
+    finally:
+        reader.close()
+
+
+def _skip(chunks: Iterator[bytes], skip_bytes: int) -> Iterator[bytes]:
+    for chunk in chunks:
+        if skip_bytes >= len(chunk):
+            skip_bytes -= len(chunk)
+            continue
+        yield chunk[skip_bytes:]
+        skip_bytes = 0
+
+
 def _blocks(chunks: Iterator[bytes], size: int) -> Iterator[bytes]:
     """好きな大きさで届く音を、決まった大きさ（最後だけ短い）のかたまりにする。"""
     rest = b""

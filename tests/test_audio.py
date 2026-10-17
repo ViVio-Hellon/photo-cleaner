@@ -476,6 +476,57 @@ class WaveformTest(unittest.TestCase):
             fx.Effects(quiet_db=5.0).validate()
 
 
+class ClipTest(unittest.TestCase):
+    """波形の位置から再生する音（編集前・編集後）が、元の音・保存した音の同じ所と一致する。"""
+
+    rate = 16000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.values = speak_and_pause()
+        self.info = boost.probe(write_wav(self.dir / "会議.wav", self.values))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def prepared(self, effects, items=None):
+        items = items or [self.info]
+        stats, _, rates, _ = fx.measure(items, effects)
+        plan = fx.make_plan(list(stats.peaks), list(stats.squares), list(stats.frames), stats.rate, effects)
+        return items, rates, stats, plan
+
+    def test_before_clip_is_the_original_from_that_place(self):
+        items, rates, stats, plan = self.prepared(fx.Effects(volume=fx.VOL_NONE))
+        bf = boost.block_frames(self.rate)
+        k = 1234
+        clip = pcm.to_array(fx.render_clip(items, rates, stats, plan, fx.CH_KEEP, k, 2.0, False))
+        self.assertEqual(clip, self.values[k * bf:k * bf + 2 * self.rate])
+
+    def test_after_clip_is_what_will_be_saved(self):
+        effects = fx.Effects(trim=fx.TRIM_PAUSES, gate=True, fade_in=1.0)
+        items, rates, stats, plan = self.prepared(effects)
+        saved = read_values(fx.process(items, self.dir / "out", effects)[0].output)
+        wave = wf.build(stats, plan)
+        bf = boost.block_frames(self.rate)
+        for j in (0, 1000, wave.after_blocks - 300):
+            k = wave.after_index[j]
+            clip = pcm.to_array(fx.render_clip(items, rates, stats, plan, effects.channels, k, 1.0, True))
+            self.assertEqual(clip, saved[j * bf:j * bf + len(clip)])
+            self.assertEqual(len(clip), min(self.rate, len(saved) - j * bf))
+
+    def test_join_clip_starts_in_the_second_file(self):
+        second_values = speak_and_pause(10, seed=8)
+        second = boost.probe(write_wav(self.dir / "続き.wav", second_values))
+        items, rates, stats, plan = self.prepared(fx.Effects(volume=fx.VOL_NONE, join=True), [self.info, second])
+        bf = boost.block_frames(self.rate)
+        k = stats.starts[1] + 100  # 2 つ目のファイルの 0.5 秒の所
+        clip = pcm.to_array(fx.render_clip(items, rates, stats, plan, fx.CH_KEEP, k, 1.0, False))
+        self.assertEqual(clip, second_values[100 * bf:100 * bf + self.rate])
+        across = pcm.to_array(fx.render_clip(items, rates, stats, plan, fx.CH_KEEP, stats.starts[1] - 100, 1.0, False))
+        self.assertEqual(across, self.values[-100 * bf:] + second_values[:self.rate - 100 * bf])  # つなぎ目をまたぐ
+
+
 class WaveformWindowTest(unittest.TestCase):
     def setUp(self):
         try:
@@ -522,6 +573,19 @@ class WaveformWindowTest(unittest.TestCase):
         self.assertTrue(window.var_cut.get())
         self.assertAlmostEqual(fx.parse_time(window.var_cut_start.get()), 5.0, delta=0.3)
         self.assertAlmostEqual(fx.parse_time(window.var_cut_end.get()), 10.0, delta=0.3)
+        # クリック（ドラッグしない）で再生位置。編集後をクリックしても、編集前の同じ所になる
+        for name in ("_on_press", "_on_release"):
+            e = event()
+            e.x, e.y = w // 2, 5
+            getattr(wave, name)(e)
+        self.assertAlmostEqual(wave.cursor * wave._block_seconds(), 10.0, delta=0.3)
+        path, start, length = wave.prepare_clip("before")  # 再生する WAV（Windows 以外でも作るところまでは確かめる）
+        self.assertEqual(start, wave.cursor)
+        self.assertAlmostEqual(wav.probe(path).seconds, length, delta=0.01)
+        self.assertGreater(length, 5.0)
+        wave.cursor = 0
+        path, start, length = wave.prepare_clip("after")
+        self.assertTrue(wave.plan.keep[start])  # 編集後は、残る所から鳴らす
         window.set_quiet_db(-30.0)
         self.assertEqual(window._effects().quiet_db, -30.0)
         self.pump(lambda: wave.wave is not None and wave.wave.quiet_db == -30.0)

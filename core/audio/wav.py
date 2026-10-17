@@ -88,14 +88,16 @@ def _parse(f: BinaryIO, file_size: int) -> WavInfo:
             f.seek(size + (size % 2), 1)
 
 
-def read_chunks(path: Path, info: Optional[WavInfo] = None, chunk_bytes: int = CHUNK_BYTES) -> Iterator[bytes]:
-    """16 ビットにした音を、少しずつ返す（チャンネルは交互に並ぶ）。"""
+def read_chunks(path: Path, info: Optional[WavInfo] = None, chunk_bytes: int = CHUNK_BYTES,
+                start_frame: int = 0) -> Iterator[bytes]:
+    """16 ビットにした音を、少しずつ返す（チャンネルは交互に並ぶ）。start_frame から読む（途中から再生するとき）。"""
     info = info or probe(path)
     frame = info.frame_bytes
     step = max(frame, chunk_bytes - chunk_bytes % frame)
+    start_frame = max(0, min(start_frame, info.frames))
     with open(path, "rb") as f:
-        f.seek(info.data_offset)
-        left = info.data_size - info.data_size % frame
+        f.seek(info.data_offset + start_frame * frame)
+        left = info.data_size - info.data_size % frame - start_frame * frame
         while left > 0:
             data = f.read(min(step, left))
             if not data:

@@ -8,21 +8,34 @@
               緑の線は分割の位置。
     薄い色はいちばん大きい値、濃い色は音の大きさ（2 乗の平均）。
 
+    再生    … 波形をクリックすると、その位置に青い縦線（再生位置）を置く。「▶ 編集前をここから」「▶ 編集後をここから」
+              で、そこから決めた長さを鳴らす（ダブルクリックでもすぐ鳴らす）。鳴っている間は、再生位置の線が動く。
+              編集後は、削る所を飛ばし、倍率を掛けた音（保存のときと同じ計算）。再生は Windows だけ（winsound）。
+
 音声の加工の画面で加工を変えると、編集後をすぐに描き直す（音を書き出し直さず、計画だけ作り直すので速い）。
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import queue
+import tempfile
 import threading
+import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 from typing import List, Optional, Tuple
 
 from core.audio import effects as fx
 from core.audio import waveform as wf
 from utils.file_utils import Cancelled, describe_error
+
+try:
+    import winsound  # Windows の標準ライブラリ（WAV を鳴らす）
+except ImportError:  # Windows 以外
+    winsound = None
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +50,8 @@ CEILING = "#c62828"
 SPLIT = "#2e7d32"
 GAIN = "#7b3fb0"
 SELECT = "#ffd54f"
+CURSOR = "#1565c0"
+PLAY_LENGTHS = [("10 秒", 10.0), ("30 秒", 30.0), ("60 秒", 60.0)]
 MIN_VIEW_SECONDS = 2.0
 REPLAN_DELAY_MS = 250
 
@@ -62,6 +77,14 @@ class WaveformWindow(tk.Toplevel):
         self.drag_quiet: Optional[float] = None
         self.replan_after: Optional[str] = None
         self.effects: Optional[fx.Effects] = None
+        self.items = []
+        self.rates = []
+        self.plan: Optional[fx.Plan] = None
+        self.cursor: Optional[int] = None  # 再生位置（編集前のかたまりの番号）
+        self.playing: Optional[Tuple[str, int, float, float]] = None  # (編集前/後, 始めのかたまり, 始めた時刻, 長さ)
+        self.play_generation = 0
+        self.clip_path = Path(tempfile.gettempdir()) / f"PhotoCleaner_再生_{os.getpid()}.wav"
+        self.var_length = tk.StringVar(value=PLAY_LENGTHS[0][0])
 
         self.var_scale = tk.StringVar(value="db")
         self.var_gain = tk.BooleanVar(value=True)
@@ -94,28 +117,44 @@ class WaveformWindow(tk.Toplevel):
         ttk.Button(bar, text="無音の線を自動に戻す", command=lambda: self.owner.set_quiet_db(None)).pack(
             side="right", padx=(0, 6))
 
-        ttk.Label(outer, text="編集前（ドラッグで範囲を選ぶ・オレンジの点線は上下にドラッグ）", style="Sub.TLabel").grid(
-            row=2, column=0, sticky="w")
+        play = ttk.Frame(outer)
+        play.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(play, text="再生：").pack(side="left")
+        self.btn_play_before = ttk.Button(play, text="▶ 編集前をここから", command=lambda: self.play("before"))
+        self.btn_play_after = ttk.Button(play, text="▶ 編集後をここから", command=lambda: self.play("after"))
+        self.btn_play_stop = ttk.Button(play, text="■ 止める", command=self.stop_sound)
+        self.btn_play_before.pack(side="left")
+        self.btn_play_after.pack(side="left", padx=(6, 0))
+        self.btn_play_stop.pack(side="left", padx=(6, 0))
+        ttk.Label(play, text="長さ").pack(side="left", padx=(12, 4))
+        ttk.Combobox(play, textvariable=self.var_length, values=[label for label, _ in PLAY_LENGTHS], state="readonly",
+                     width=6).pack(side="left")
+        self.var_play = tk.StringVar(value="波形をクリックすると、その位置（青い縦線）から再生できます。ダブルクリックですぐ再生。"
+                                           if winsound is not None else "再生は Windows だけです（波形の表示と調節はできます）。")
+        ttk.Label(play, textvariable=self.var_play, style="Sub.TLabel").pack(side="left", padx=(12, 0))
+
+        ttk.Label(outer, text="編集前（クリックで再生位置・ドラッグで範囲を選ぶ・オレンジの点線は上下にドラッグ）",
+                  style="Sub.TLabel").grid(row=20, column=0, sticky="w")
         self.before = tk.Canvas(outer, height=CANVAS_HEIGHT + RULER, background="white", highlightthickness=1,
                                 highlightbackground="#c8c8c8", cursor="crosshair")
-        self.before.grid(row=3, column=0, sticky="nsew")
-        ttk.Label(outer, text="編集後（加工した結果。削った所は詰めて短くなります）", style="Sub.TLabel").grid(
-            row=4, column=0, sticky="w", pady=(8, 0))
+        self.before.grid(row=21, column=0, sticky="nsew")
+        ttk.Label(outer, text="編集後（加工した結果。削った所は詰めて短くなります。クリックで再生位置）", style="Sub.TLabel").grid(
+            row=22, column=0, sticky="w", pady=(8, 0))
         self.after_canvas = tk.Canvas(outer, height=CANVAS_HEIGHT + RULER, background="white", highlightthickness=1,
                                       highlightbackground="#c8c8c8")
-        self.after_canvas.grid(row=5, column=0, sticky="nsew")
-        outer.rowconfigure(3, weight=1)
-        outer.rowconfigure(5, weight=1)
+        self.after_canvas.grid(row=23, column=0, sticky="nsew")
+        outer.rowconfigure(21, weight=1)
+        outer.rowconfigure(23, weight=1)
         self.scroll = ttk.Scrollbar(outer, orient="horizontal", command=self._on_scroll)
-        self.scroll.grid(row=6, column=0, sticky="ew", pady=(4, 0))
+        self.scroll.grid(row=24, column=0, sticky="ew", pady=(4, 0))
         ttk.Label(outer, textvariable=self.var_hover, wraplength=1180, justify="left").grid(
-            row=7, column=0, sticky="w", pady=(4, 0))
+            row=25, column=0, sticky="w", pady=(4, 0))
         legend = ("色：薄い色＝いちばん大きい値・濃い色＝音の大きさ／赤い所＝削る所／オレンジの点線＝無音とみなす大きさ"
                   "（音の大きさがこれより下の所を無音・雑音だけとする）／紫の線＝倍率（真ん中 0 dB・上下の端 ±40 dB）"
-                  "／赤い点線＝-1 dB（割れない上限）／緑の線＝分割の位置")
+                  "／赤い点線＝-1 dB（割れない上限）／緑の線＝分割の位置／青い線＝再生位置")
         ttk.Label(outer, text=legend, style="Sub.TLabel", wraplength=1180, justify="left").grid(
-            row=8, column=0, sticky="w", pady=(2, 0))
-        ttk.Button(outer, text="閉じる", command=self.close).grid(row=9, column=0, sticky="e", pady=(8, 0))
+            row=26, column=0, sticky="w", pady=(2, 0))
+        ttk.Button(outer, text="閉じる", command=self.close).grid(row=27, column=0, sticky="e", pady=(8, 0))
 
         for canvas in (self.before, self.after_canvas):
             canvas.bind("<Configure>", lambda e: self.redraw())
@@ -126,6 +165,9 @@ class WaveformWindow(tk.Toplevel):
         self.before.bind("<ButtonPress-1>", self._on_press)
         self.before.bind("<B1-Motion>", self._on_drag)
         self.before.bind("<ButtonRelease-1>", self._on_release)
+        self.before.bind("<Double-Button-1>", lambda e: self.play("before"))
+        self.after_canvas.bind("<ButtonRelease-1>", self._on_after_click)
+        self.after_canvas.bind("<Double-Button-1>", lambda e: self.play("after"))
 
     # ================================================================ 読み込みと計画（裏のスレッド）
     def refresh(self) -> None:
@@ -150,6 +192,7 @@ class WaveformWindow(tk.Toplevel):
             self.redraw()
             return
         key = (tuple(str(i.path) for i in items), base.channels, rate, channels, tuple(rates))
+        self.items, self.rates = list(items), list(rates)
         if effects is not None:
             self.effects = effects
         elif self.stats is not None and key == self.stats_key:  # 入力がおかしいあいだは、前の加工のまま
@@ -158,7 +201,8 @@ class WaveformWindow(tk.Toplevel):
         names = items[0].path.name + (f" ほか {len(items) - 1} 件（結合）" if len(items) > 1 else "")
         self.title(f"波形（編集前・編集後） - {names}")
         if key != self.stats_key:
-            self.stats_key, self.stats, self.wave = key, None, None
+            self.stats_key, self.stats, self.wave, self.plan, self.cursor = key, None, None, None, None
+            self.stop_sound()
             self._load(items, base, key)
         else:
             self._schedule_replan()
@@ -232,8 +276,14 @@ class WaveformWindow(tk.Toplevel):
                     self.var_info.set(f"波形を作れませんでした：{event[2]}")
                 elif event[0] == "planned":
                     _, _, self.wave, plan, effects = event
+                    self.plan = plan
                     self._show_info(plan, effects)
                     self.redraw()
+                elif event[0] == "clip":
+                    self._start_sound(event[2], event[3], event[4])
+                elif event[0] == "clip_failed":
+                    if event[2] == self.play_generation:
+                        self.var_play.set(f"再生できませんでした：{event[3]}")
                 elif event[0] == "plan_failed":
                     self.wave = None
                     self.message = f"⚠ {event[2]}"
@@ -317,6 +367,11 @@ class WaveformWindow(tk.Toplevel):
             n = len(self.stats.peaks)
             self.scroll.set(self.view[0] / n, self.view[1] / n)
         self.btn_cut.configure(state="normal" if self.selection else "disabled")
+        ready = winsound is not None and self.plan is not None and self.stats is not None
+        for button in (self.btn_play_before, self.btn_play_after):
+            button.configure(state="normal" if ready else "disabled")
+        self.btn_play_stop.configure(state="normal" if winsound is not None else "disabled")
+        self._draw_playhead()
 
     def _size(self, canvas: tk.Canvas) -> Tuple[int, int]:
         return max(50, canvas.winfo_width() - 2), max(60, canvas.winfo_height() - 2 - RULER)
@@ -500,9 +555,11 @@ class WaveformWindow(tk.Toplevel):
         if self.drag_mode == "quiet" and self.drag_quiet is not None:
             value, self.drag_quiet = self.drag_quiet, None
             self.owner.set_quiet_db(value)
-        elif self.drag_mode == "select" and self.selection is not None:
-            if self.selection[1] - self.selection[0] < 2:
+        elif self.drag_mode == "select":
+            if self.selection is None or self.selection[1] - self.selection[0] < 2:  # ドラッグしなかった：再生位置
                 self.selection = None
+                self.cursor = self.drag_start
+                self.var_hover.set(f"再生位置：{fx.format_time(self.cursor * self._block_seconds())}（編集前）")
         self.drag_mode = ""
         self.redraw()
 
@@ -535,7 +592,154 @@ class WaveformWindow(tk.Toplevel):
                              f"（倍率 {self.wave.gains_db[min(k, self.wave.blocks - 1)]:+.1f} dB）")
         self.var_hover.set(text)
 
+    # ================================================================ 再生
+    def _on_after_click(self, event) -> None:
+        """編集後をクリック：その所に当たる編集前のかたまりを、再生位置にする。"""
+        wave = self.wave
+        if wave is None or not wave.after_blocks:
+            return
+        j0, j1 = wave.after_range(*self.view)
+        if j1 <= j0:
+            return
+        w, _ = self._size(self.after_canvas)
+        j = min(wave.after_blocks - 1, int(j0 + (j1 - j0) * max(0.0, min(1.0, event.x / w))))
+        self.cursor = wave.after_index[j]
+        self.var_hover.set(f"再生位置：編集後 {fx.format_time(j * wave.block_seconds)}"
+                           f"（編集前 {fx.format_time(self.cursor * wave.block_seconds)}）")
+        self.redraw()
+
+    def _length(self) -> float:
+        return dict(PLAY_LENGTHS).get(self.var_length.get(), 10.0)
+
+    def _start_block(self, kind: str) -> int:
+        """再生を始めるかたまり。編集後のときは、再生位置より後で最初に残るかたまり。"""
+        start = self.cursor if self.cursor is not None else self.view[0]
+        if kind == "after" and self.wave is not None and self.plan is not None:
+            j = self.wave.keep_prefix[min(start, self.wave.blocks)]
+            if j >= self.wave.after_blocks:
+                raise ValueError("再生位置より後ろは、加工すると残りません")
+            start = self.wave.after_index[j]
+        return start
+
+    def prepare_clip(self, kind: str) -> Tuple[Path, int, float]:
+        """再生する WAV を作る（裏のスレッドから呼ぶ）。(ファイル, 始めのかたまり, 長さ・秒)。"""
+        stats, plan = self.stats, self.plan
+        start = self._start_block(kind)
+        effects = self.effects or fx.Effects(volume=fx.VOL_NONE)
+        data = fx.render_clip(self.items, self.rates, stats, plan, effects.channels, start, self._length(),
+                              kind == "after", self.cancel)
+        if not data:
+            raise ValueError("再生する音がありません")
+        path = fx.write_clip(data, stats.rate, stats.channels, self.clip_path)
+        return path, start, len(data) / (2 * stats.channels * stats.rate)
+
+    def play(self, kind: str) -> None:
+        if winsound is None or self.stats is None or self.plan is None:
+            return
+        self.stop_sound()
+        self.play_generation += 1
+        generation = self.play_generation
+        self.var_play.set("再生の準備をしています…")
+
+        def work() -> None:
+            try:
+                self.events.put(("clip", self.generation, generation, kind, self.prepare_clip(kind)))
+            except Cancelled:
+                pass
+            except Exception as exc:
+                self.events.put(("clip_failed", self.generation, generation, str(exc) if isinstance(exc, ValueError)
+                                 else describe_error(exc)))
+
+        threading.Thread(target=work, name="photo-cleaner-audio-clip", daemon=True).start()
+
+    def _start_sound(self, generation: int, kind: str, clip: Tuple[Path, int, float]) -> None:
+        if generation != self.play_generation:
+            return
+        path, start, length = clip
+        try:
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        except RuntimeError as exc:
+            self.var_play.set(f"音を鳴らせませんでした：{exc}")
+            return
+        self.playing = (kind, start, time.monotonic(), length)
+        bs = self._block_seconds()
+        self.var_play.set(f"{'編集前' if kind == 'before' else '編集後'}を {fx.format_time(start * bs)} から"
+                          f" {fx.format_time(length)} 再生しています")
+        self._tick()
+
+    def stop_sound(self) -> None:
+        self.play_generation += 1
+        self.playing = None
+        if winsound is not None:
+            try:
+                winsound.PlaySound(None, 0)
+            except RuntimeError:
+                pass
+        try:
+            self._draw_playhead()
+        except tk.TclError:
+            pass
+
+    def _play_position(self) -> Optional[Tuple[int, Optional[int]]]:
+        """いま鳴っている所 (編集前のかたまり, 編集後のかたまり)。鳴っていなければ None。"""
+        if self.playing is None or self.wave is None:
+            return None
+        kind, start, began, length = self.playing
+        elapsed = time.monotonic() - began
+        if elapsed > length:
+            return None
+        steps = int(elapsed / self.wave.block_seconds)
+        if kind == "before":
+            k = min(self.wave.blocks - 1, start + steps)
+            j = self.wave.keep_prefix[k] if self.wave.gains_db[k] is not None else None
+            return k, j
+        j = min(self.wave.after_blocks - 1, self.wave.keep_prefix[start] + steps)
+        return self.wave.after_index[j], j
+
+    def _tick(self) -> None:
+        if self.playing is None:
+            return
+        if self._play_position() is None:
+            self.playing = None
+            self.var_play.set("再生が終わりました。")
+        try:
+            self._draw_playhead()
+            if self.playing is not None:
+                self.after(50, self._tick)
+        except tk.TclError:
+            pass
+
+    def _draw_playhead(self) -> None:
+        for canvas in (self.before, self.after_canvas):
+            canvas.delete("playhead")
+        wave = self.wave
+        if wave is None:
+            return
+        position = self._play_position()
+        k, j = position if position is not None else (self.cursor, None)
+        if k is None:
+            return
+        if j is None and wave.gains_db[min(k, wave.blocks - 1)] is not None:
+            j = wave.keep_prefix[min(k, wave.blocks)]
+        a, b = self.view
+        w, h = self._size(self.before)
+        if a <= k <= b:
+            x = (k - a) / max(1, b - a) * w
+            self.before.create_line(x, 0, x, h, fill=CURSOR, width=2, tags="playhead")
+        if j is not None:
+            j0, j1 = wave.after_range(a, b)
+            if j0 <= j <= j1 and j1 > j0:
+                w2, h2 = self._size(self.after_canvas)
+                x = (j - j0) / (j1 - j0) * w2
+                self.after_canvas.create_line(x, 0, x, h2, fill=CURSOR, width=2, tags="playhead")
+
     def close(self) -> None:
+        self.stop_sound()
+        try:
+            if self.clip_path.exists():
+                self.clip_path.unlink()
+        except OSError:
+            pass
         self.cancel.set()
         try:
             self.destroy()
