@@ -113,3 +113,61 @@ def from_float(data: bytes, width: int) -> bytes:
     if sys.byteorder == "big":
         out.byteswap()
     return out.tobytes()
+
+
+# ---------------------------------------------------------------- 左右（チャンネル）の変換
+
+def channel(data: bytes, channels: int, index: int) -> bytes:
+    """index 番目のチャンネルだけを取り出す（モノラルになる）。"""
+    if channels == 1:
+        return bytes(data)
+    step = 2 * channels
+    n = len(data) // step
+    out = bytearray(2 * n)
+    out[0::2] = data[2 * index:n * step:step]
+    out[1::2] = data[2 * index + 1:n * step:step]
+    return bytes(out)
+
+
+def mix_mono(data: bytes, channels: int) -> bytes:
+    """左右（はじめの 2 チャンネル）を混ぜてモノラルにする（平均。大きな整数に詰めてまとめて計算する）。"""
+    if channels == 1:
+        return bytes(data)
+    step = 2 * channels
+    n = len(data) // step
+    if n == 0:
+        return b""
+    left, right = bytearray(4 * n), bytearray(4 * n)
+    left[0::4] = data[0:n * step:step]
+    left[1::4] = bytes(data[1:n * step:step]).translate(_FLIP)
+    right[0::4] = data[2:n * step:step]
+    right[1::4] = bytes(data[3:n * step:step]).translate(_FLIP)
+    # 1 レーン：(L + 32768) + (R + 32768) を 2 で割る → (L + R) / 2 + 32768（切り捨て）
+    raw = ((int.from_bytes(left, "little") + int.from_bytes(right, "little")) >> 1).to_bytes(4 * n, "little")
+    out = bytearray(2 * n)
+    out[0::2] = raw[0::4]
+    out[1::2] = raw[1::4].translate(_FLIP)
+    return bytes(out)
+
+
+def to_stereo(mono: bytes) -> bytes:
+    """モノラルを、左右に同じ音のステレオにする。"""
+    n = len(mono) // 2
+    out = bytearray(4 * n)
+    for offset in (0, 2):
+        out[offset::4] = mono[0:2 * n:2]
+        out[offset + 1::4] = mono[1:2 * n:2]
+    return bytes(out)
+
+
+def first_two(data: bytes, channels: int, swap: bool = False) -> bytes:
+    """はじめの 2 チャンネルをステレオにする（swap なら左右を入れ替える）。"""
+    step = 2 * channels
+    n = len(data) // step
+    out = bytearray(4 * n)
+    a, b = (2, 0) if swap else (0, 2)
+    out[0::4] = data[a:n * step:step]
+    out[1::4] = data[a + 1:n * step:step]
+    out[2::4] = data[b:n * step:step]
+    out[3::4] = data[b + 1:n * step:step]
+    return bytes(out)

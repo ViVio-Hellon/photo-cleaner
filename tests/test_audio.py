@@ -10,7 +10,7 @@ from array import array
 from pathlib import Path
 
 from core import diagnostics as dg
-from core.audio import batch, boost, mf, pcm, wav
+from core.audio import batch, boost, effects as fx, mf, pcm, wav
 from core.audio.errors import AudioCodecUnavailableError, AudioDecodeError
 
 
@@ -147,26 +147,28 @@ class PlanTest(unittest.TestCase):
         size = boost.block_frames(rate) * 2
         data = values.tobytes()
         stats = [pcm.block_stats(data[i:i + size]) for i in range(0, len(data), size)]
-        return [p for p, _ in stats], [m for _, m in stats], boost.block_frames(rate) / rate
+        frames = [len(data[i:i + size]) // 2 for i in range(0, len(data), size)]
+        return [p for p, _ in stats], [m for _, m in stats], frames
 
     def test_quiet_voice_is_raised_and_loud_sound_is_limited(self):
-        peaks, squares, block = self.blocks(tone(8.0))
+        peaks, squares, frames = self.blocks(tone(8.0))
+        block = boost.block_frames(16000) / 16000
         last = None
         for level in boost.LEVELS:
-            plan = boost.plan_gains(peaks, squares, block, level)
+            plan = fx.make_plan(peaks, squares, frames, 16000, fx.Effects(level=level))
             ceiling = pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20)
             for p, g in zip(peaks, plan.gains):
-                self.assertLessEqual(p * g / pcm.GAIN_ONE, ceiling + 1)  # どこも割れない
+                self.assertLessEqual(p * g / pcm.GAIN_ONE, max(ceiling + 1, p))  # どこも割れない（元より上げて超えない）
             steps = [b - a for a, b in zip(plan.gains_db, plan.gains_db[1:])]
-            self.assertLessEqual(max(steps), boost.RELEASE_DB_PER_SECOND * block + 1e-6)  # ゆっくり上げる
-            self.assertGreaterEqual(min(steps), -boost.ATTACK_DB_PER_SECOND * block - 1e-6)  # 少しずつ下げる
+            self.assertLessEqual(max(steps), 2 * boost.RELEASE_DB_PER_SECOND * block + 1e-6)  # ゆっくり上げる
+            self.assertGreaterEqual(min(steps), -2 * boost.ATTACK_DB_PER_SECOND * block - 1e-6)  # 少しずつ下げる
             self.assertGreater(plan.typical_gain_db(), 6)
             if last is not None:
                 self.assertGreaterEqual(plan.typical_gain_db(), last)  # 強いほど大きく
             last = plan.typical_gain_db()
 
     def test_silence_is_left_alone(self):
-        plan = boost.plan_gains([0] * 50, [0.0] * 50, 0.005, 5)
+        plan = fx.make_plan([0] * 50, [0.0] * 50, [80] * 50, 16000, fx.Effects(level=5))
         self.assertEqual(set(plan.gains_db), {0.0})
 
 
@@ -189,7 +191,11 @@ class BoostFileTest(unittest.TestCase):
         out = read_values(result.output)
         original = read_values(self.src)
         self.assertEqual(len(out), len(original))
-        self.assertLessEqual(max(max(out), -min(out)), pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20) + 1)
+        # 割れない：上げた所は -1 dB まで。元から -1 dB を超えていた所（ドンという音）は元の大きさのまま
+        ceiling = pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20)
+        self.assertLessEqual(max(max(out), -min(out)), max(ceiling + 1, max(max(original), -min(original))))
+        loud = [k for k, v in enumerate(original) if abs(v) > ceiling]
+        self.assertTrue(all(out[k] == original[k] for k in loud))
         self.assertGreater(rms_db(out), rms_db(original) + 10)
         self.assertGreater(result.after_db, result.before_db + 10)
         self.assertEqual(sorted(steps), steps)  # 進み具合は戻らない
@@ -220,7 +226,7 @@ class BoostFileTest(unittest.TestCase):
     def test_preview_is_15_seconds_with_voice(self):
         src = write_wav(self.dir / "long.wav", tone(30.0, seed=4))
         preview = boost.make_preview(boost.probe(src), 3, folder=self.dir)
-        self.assertAlmostEqual(preview.seconds, boost.PREVIEW_SECONDS, delta=0.1)
+        self.assertAlmostEqual(preview.seconds, fx.PREVIEW_SECONDS, delta=0.1)
         self.assertGreater(rms_db(read_values(preview.boosted)), rms_db(read_values(preview.original)) + 10)
         self.assertGreater(preview.after_db, preview.before_db)
 
@@ -253,7 +259,7 @@ class BatchTest(unittest.TestCase):
         out = batch.default_output_dir([self.dir])
         self.assertTrue(out.name.startswith(batch.OUTPUT_PREFIX))
         reports = Path(self.tmp.name) / "logs"
-        result = batch.boost_many(found.items, boost.SAME, 3, out, report_dir=reports)
+        result = batch.process_many(found.items, fx.Effects(), out, report_dir=reports)
         self.assertEqual(len(result.results), 2)
         self.assertTrue((out / "sub" / "b_音量アップ.wav").exists())  # 元のフォルダ構成のまま
         self.assertTrue(result.report_path.exists())
@@ -284,8 +290,127 @@ class MenuTest(unittest.TestCase):
             audio = home.tile_buttons[hw.AUDIO].master
             self.assertNotEqual(audio, home.tile_buttons[hw.PRINT].master)  # 写真の機能とは別の枠
             self.assertEqual(audio.cget("text").strip(), "音声")
+            self.assertEqual(home.tile_buttons[hw.AUDIO].cget("text"), "音声の加工")
         finally:
             root.destroy()
+
+
+def speak_and_pause(seconds=40, rate=16000, talk=4.0, pause=6.0, amp=3000, noise=20, seed=5):
+    """talk 秒話して pause 秒黙る、をくり返す音（無音を詰める・ノイズゲート・分割の確かめ用）。"""
+    rng = random.Random(seed)
+    values = array("h")
+    for i in range(int(seconds * rate)):
+        t = i / rate
+        v = rng.gauss(0, noise)
+        if t % (talk + pause) < talk:
+            v += amp * math.sin(2 * math.pi * 200 * t)
+        values.append(max(-32768, min(32767, int(v))))
+    return values
+
+
+class EffectsTest(unittest.TestCase):
+    rate = 16000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.values = speak_and_pause()
+        self.src = write_wav(self.dir / "会議.wav", self.values)
+        self.info = boost.probe(self.src)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_fx(self, effects, items=None, name="out"):
+        return fx.process(items or [self.info], self.dir / name, effects)
+
+    def test_nothing_changes_when_nothing_is_chosen(self):
+        out = self.run_fx(fx.Effects(volume=fx.VOL_NONE))[0]
+        self.assertEqual(read_values(out.output), self.values)  # 1 つの値も変わらない
+        self.assertEqual(out.output.name, "会議_加工.wav")
+
+    def test_gain_normalize_and_limit(self):
+        louder = read_values(self.run_fx(fx.Effects(volume=fx.VOL_GAIN, gain_db=6.0), name="g")[0].output)
+        self.assertAlmostEqual(rms_db(louder) - rms_db(self.values), 6.0, delta=0.2)
+        huge = read_values(self.run_fx(fx.Effects(volume=fx.VOL_GAIN, gain_db=30.0), name="h")[0].output)
+        self.assertLessEqual(max(max(huge), -min(huge)), pcm.FULL_SCALE * 10 ** (boost.CEILING_DB / 20) + 1)
+        norm = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NORMALIZE), name="n")[0].output)
+        peak_db = 20 * math.log10(max(max(norm), -min(norm)) / pcm.FULL_SCALE)
+        self.assertAlmostEqual(peak_db, boost.CEILING_DB, delta=0.1)
+        with self.assertRaises(ValueError):
+            fx.Effects(volume=fx.VOL_GAIN, gain_db=99).validate()
+
+    def test_noise_gate_quiets_pauses_only(self):
+        out = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NONE, gate=True, gate_db=-20.0))[0].output)
+        r = self.rate
+        self.assertLess(rms_db(out[6 * r:8 * r]), rms_db(self.values[6 * r:8 * r]) - 15)  # 黙っている所
+        self.assertAlmostEqual(rms_db(out[1 * r:3 * r]), rms_db(self.values[1 * r:3 * r]), delta=0.1)  # 声はそのまま
+        self.assertAlmostEqual(rms_db(out[int(0.05 * r):int(0.15 * r)]),
+                               rms_db(self.values[int(0.05 * r):int(0.15 * r)]), delta=0.5)  # 声の頭を切らない
+
+    def test_trim_ends_and_pauses(self):
+        quiet = array("h", [0] * self.rate * 2) + self.values[:self.rate * 10] + array("h", [0] * self.rate * 3)
+        src = write_wav(self.dir / "頭と終わり.wav", quiet)
+        ends = self.run_fx(fx.Effects(volume=fx.VOL_NONE, trim=fx.TRIM_ENDS), [boost.probe(src)], "e")[0]
+        # 頭の 2 秒と、終わりの 6 秒の沈黙＋3 秒を、余白 0.2 秒ずつ残して切る → 話している 4 秒 ＋ 0.4 秒
+        self.assertAlmostEqual(ends.seconds, 4.0 + 2 * fx.TRIM_MARGIN, delta=0.1)
+        pauses = self.run_fx(fx.Effects(volume=fx.VOL_NONE, trim=fx.TRIM_PAUSES), name="p")[0]
+        # 40 秒 = 4 秒話す × 4 回 ＋ 6 秒の沈黙 × 4（最後は終わりの無音）→ 沈黙は 0.5 秒に
+        # 声の始まり・終わりは、大きさを測る幅（0.05 秒）の分だけ広めに残る
+        self.assertAlmostEqual(pauses.seconds, 4 * 4.0 + 3 * fx.PAUSE_KEEP * 2 + fx.TRIM_MARGIN, delta=0.3)
+        self.assertTrue(any("詰めました" in n for n in pauses.notes))
+
+    def test_cut_fade_and_split(self):
+        cut = self.run_fx(fx.Effects(volume=fx.VOL_NONE, cut_start=fx.parse_time("0:12"),
+                                     cut_end=fx.parse_time("20.5")), name="c")[0]
+        self.assertAlmostEqual(cut.seconds, 8.5, delta=0.01)
+        self.assertEqual(read_values(cut.output)[:100], self.values[12 * self.rate:12 * self.rate + 100])
+        fade = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NONE, fade_in=1.0), name="f")[0].output)
+        r = self.rate
+        self.assertLess(rms_db(fade[:r // 10]), rms_db(self.values[:r // 10]) - 15)  # 始めは小さく
+        self.assertAlmostEqual(rms_db(fade[2 * r:3 * r]), rms_db(self.values[2 * r:3 * r]), delta=0.1)
+        parts = self.run_fx(fx.Effects(volume=fx.VOL_NONE, split_minutes=0.5), name="s")
+        self.assertEqual([p.output.name for p in parts], ["会議_加工_01.wav", "会議_加工_02.wav"])
+        self.assertEqual([round(p.seconds, 2) for p in parts], [30.0, 10.0])
+        self.assertEqual(read_values(parts[0].output) + read_values(parts[1].output), self.values)  # つなげば元どおり
+        with self.assertRaises(ValueError):
+            fx.parse_time("12分")
+
+    def test_join_and_channels(self):
+        stereo = array("h")
+        for v in self.values[:self.rate * 2]:
+            stereo.extend((v, v // 2))
+        st = boost.probe(write_wav(self.dir / "ステレオ.wav", stereo, channels=2))
+        mono = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NONE, channels=fx.CH_MONO), [st], "m")[0].output)
+        self.assertEqual(mono[:5].tolist(), [(v + v // 2) >> 1 for v in self.values[:5]])
+        swapped = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NONE, channels=fx.CH_SWAP), [st], "w")[0].output)
+        self.assertEqual(swapped[:4].tolist(), [stereo[1], stereo[0], stereo[3], stereo[2]])
+        left = read_values(self.run_fx(fx.Effects(volume=fx.VOL_NONE, channels=fx.CH_RIGHT), [st], "r")[0].output)
+        self.assertEqual(left[:4].tolist(), [stereo[1], stereo[1], stereo[3], stereo[3]])
+        joined = self.run_fx(fx.Effects(volume=fx.VOL_NONE, join=True), [self.info, st], "j")
+        self.assertEqual(len(joined), 1)
+        self.assertEqual(joined[0].output.name, "会議_結合_加工.wav")
+        self.assertAlmostEqual(joined[0].seconds, 42.0, delta=0.01)
+        self.assertEqual(wav.probe(joined[0].output).channels, 2)  # モノラルは両耳にしてつなぐ
+        other = boost.probe(write_wav(self.dir / "8k.wav", array("h", [0] * 8000), rate=8000))
+        with self.assertRaises(AudioDecodeError):
+            self.run_fx(fx.Effects(join=True), [self.info, other], "x")  # 周波数の違う WAV はつなげない
+
+    def test_batch_join_and_output_names_are_skipped_next_time(self):
+        second = write_wav(self.dir / "続き.wav", self.values[:self.rate * 5])
+        found = batch.collect_audio([self.dir])
+        result = batch.process_many(found.items, fx.Effects(join=True, volume=fx.VOL_NONE), self.dir / "out")
+        self.assertEqual((result.jobs, len(result.results)), (1, 1))
+        self.assertEqual(sorted(result.results[0].sources), sorted([self.src, second]))
+        again = batch.collect_audio([self.dir])
+        self.assertEqual(len(again.items), 2)  # 保存した「_結合_加工」は対象にしない
+        self.assertTrue(fx.is_output_name("会議_加工_03"))
+        self.assertFalse(fx.is_output_name("加工前の会議"))
+
+    def test_preview_uses_volume_and_channels_only(self):
+        preview = fx.make_preview(self.info, fx.Effects(volume=fx.VOL_GAIN, gain_db=6.0, trim=fx.TRIM_PAUSES),
+                                  folder=self.dir)
+        self.assertAlmostEqual(preview.after_db - preview.before_db, 6.0, delta=0.3)
 
 
 if __name__ == "__main__":

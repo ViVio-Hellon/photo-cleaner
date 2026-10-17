@@ -1,9 +1,9 @@
-"""音声の音量を上げる画面（小さい声の録音を聞きやすくする）。
+"""音声の加工の画面（音量・ノイズゲート・無音を詰める・フェード・切り取り・分割・結合・左右）。
 
-    1. 音声（ファイル・フォルダ。ドラッグ＆ドロップも可。フォルダは中身を調べる）
-    2. 強さ（1〜5。－／＋）と、試しに聴く（元の音・音量アップ後を聴き比べる）
+    1. 音声（ファイル・フォルダ。ドラッグ＆ドロップも可。フォルダは中身を調べる。結合の順は ↑↓ で並べ替え）
+    2. 加工（チェックしたものを、決まった順にかける）と、試しに聴く（元の音と聴き比べる）
     3. 保存の形式（元と同じ・M4A・MP3・WAV）
-    4. 保存先（元のファイルは変えず、「名前_音量アップ」で保存）
+    4. 保存先（元のファイルは変えず、「名前_加工」などで保存）
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional, Tuple
 
 from config import APP_NAME
-from core.audio import batch, boost, mf
+from core.audio import batch, boost, effects as fx, mf
 from core.diagnostics import CATALOG, write_why_sheet
 from core.models import ERROR
 from gui.print_window import StrengthControl
@@ -36,7 +36,7 @@ except ImportError:  # Windows 以外
 logger = logging.getLogger(__name__)
 
 PAD = 10
-TITLE = "音声の音量を上げる"
+TITLE = "音声の加工"
 NO_SOURCE = "音声ファイルまたはフォルダを選んでください（ドラッグ＆ドロップもできます。フォルダは中身を調べます）"
 FORMAT_NOTES = {
     boost.SAME: "WAV・FLAC は WAV に、MP3 は MP3 に、M4A・AAC・WMA・3GP は M4A にします。",
@@ -57,8 +57,8 @@ class AudioWindow(tk.Toplevel):
     def __init__(self, parent: tk.Misc, initial: Optional[List[Path]] = None):
         super().__init__(parent)
         self.title(TITLE)
-        self.geometry("1100x900")
-        self.minsize(980, 820)
+        self.geometry("1180x980")
+        self.minsize(1080, 900)
         self.transient(parent)
 
         self.sources: List[Path] = []
@@ -72,13 +72,30 @@ class AudioWindow(tk.Toplevel):
         self.events: "queue.Queue[tuple]" = queue.Queue()
         self.by_item: Dict[str, batch.AudioItem] = {}
         # 試しに聴く音（いま選んでいる音声・強さの 1 つだけ。ファイルは毎回同じ名前に作り直す）
-        self.preview: Optional[boost.Preview] = None
-        self.preview_key: Optional[Tuple[str, int]] = None
+        self.preview: Optional[fx.Preview] = None
+        self.preview_key: Optional[Tuple[str, str]] = None
         self.play_after: Optional[str] = None  # 試聴を作り終えたら鳴らすもの（"original" / "boosted"）
 
         self.var_summary = tk.StringVar(value=NO_SOURCE)
         self.var_recursive = tk.BooleanVar(value=True)
         self.var_level = tk.IntVar(value=boost.DEFAULT_LEVEL)
+        self.var_volume = tk.StringVar(value=fx.VOL_BOOST)
+        self.var_gain = tk.StringVar(value="+6")
+        self.var_gate = tk.BooleanVar(value=False)
+        self.var_gate_db = tk.StringVar(value=dict(fx.GATE_CHOICES)[-20.0])
+        self.var_trim_on = tk.BooleanVar(value=False)
+        self.var_trim = tk.StringVar(value=fx.TRIM_CHOICES[0][1])
+        self.var_fade = tk.BooleanVar(value=False)
+        self.var_fade_in = tk.StringVar(value="2")
+        self.var_fade_out = tk.StringVar(value="2")
+        self.var_cut = tk.BooleanVar(value=False)
+        self.var_cut_start = tk.StringVar(value="")
+        self.var_cut_end = tk.StringVar(value="")
+        self.var_split = tk.BooleanVar(value=False)
+        self.var_split_minutes = tk.StringVar(value="10")
+        self.var_join = tk.BooleanVar(value=False)
+        self.var_channels = tk.StringVar(value=fx.CHANNEL_CHOICES[0][1])
+        self.var_effects = tk.StringVar(value="")
         self.var_format = tk.StringVar(value=boost.SAME)
         self.var_format_note = tk.StringVar(value=FORMAT_NOTES[boost.SAME])
         self.var_preview = tk.StringVar(value="")
@@ -88,6 +105,7 @@ class AudioWindow(tk.Toplevel):
 
         self._build()
         self._refresh_output()
+        self._on_effects_changed()
         self.drop_target = FileDropTarget(self, lambda paths: self.events.put(("drop", paths)))
         self.after(300, self._enable_drop)
         self.after(100, self._poll)
@@ -103,7 +121,7 @@ class AudioWindow(tk.Toplevel):
         outer.rowconfigure(0, weight=1)
 
         # 1. 音声
-        box = ttk.LabelFrame(outer, text=" 1. 音量を上げる音声（ファイル・フォルダ） ", padding=PAD)
+        box = ttk.LabelFrame(outer, text=" 1. 加工する音声（ファイル・フォルダ） ", padding=PAD)
         box.grid(row=0, column=0, sticky="nsew")
         box.columnconfigure(0, weight=1)
         box.rowconfigure(3, weight=1)
@@ -129,7 +147,7 @@ class AudioWindow(tk.Toplevel):
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
         columns = ("name", "format", "length", "detail", "folder")
-        self.tree = ttk.Treeview(frame, columns=columns, show="headings", height=7, selectmode="browse")
+        self.tree = ttk.Treeview(frame, columns=columns, show="headings", height=4, selectmode="browse")
         for col, head, width, stretch in (("name", "ファイル", 260, False), ("format", "形式", 60, False),
                                           ("length", "長さ", 80, False), ("detail", "周波数・チャンネル", 150, False),
                                           ("folder", "フォルダ", 380, True)):
@@ -140,54 +158,138 @@ class AudioWindow(tk.Toplevel):
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_selected())
+        order = ttk.Frame(frame)
+        order.grid(row=0, column=2, sticky="n", padx=(6, 0))
+        self.btn_up = ttk.Button(order, text="↑", width=3, command=lambda: self._move(-1))
+        self.btn_down = ttk.Button(order, text="↓", width=3, command=lambda: self._move(1))
+        self.btn_up.pack()
+        self.btn_down.pack(pady=(4, 0))
+        ttk.Label(order, text="順番", style="Sub.TLabel").pack(pady=(4, 0))
 
-        # 2. 強さ・試しに聴く
-        how = ttk.LabelFrame(outer, text=" 2. 強さと、試しに聴く ", padding=PAD)
+        # 2. 加工
+        how = ttk.LabelFrame(outer, text=" 2. 加工（チェックしたものを、上から順にかけます） ", padding=PAD)
         how.grid(row=1, column=0, sticky="ew", pady=(PAD, 0))
-        how.columnconfigure(0, weight=1)
-        self.strength = StrengthControl(how, self.var_level, on_change=self._on_level_changed)
-        self.strength.grid(row=0, column=0, sticky="w")
-        ttk.Label(how, text="全体を、話し声が聞きやすい大きさまで上げます。小さい声はもっと、大きい声は控えめに上げて"
-                            "大小をそろえ、大きな音は割れないよう抑えます。話していない所の雑音は、話し声より上げません。"
-                            "強いほど大きく、声の大小がそろいます。",
-                  style="Sub.TLabel", wraplength=1000, justify="left").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        how.columnconfigure(1, weight=1)
+        self.effect_widgets: List[tk.Widget] = []
+        row = 0
+
+        def line(label: str, widget: tk.Widget = None) -> ttk.Frame:
+            nonlocal row
+            if widget is None:
+                ttk.Label(how, text=label).grid(row=row, column=0, sticky="nw", pady=(4, 0), padx=(0, 8))
+            else:
+                widget.grid(row=row, column=0, sticky="nw", pady=(4, 0), padx=(0, 8))
+            body = ttk.Frame(how)
+            body.grid(row=row, column=1, sticky="w", pady=(4, 0))
+            row += 1
+            return body
+
+        def check(text: str, variable: tk.BooleanVar) -> ttk.Checkbutton:
+            widget = ttk.Checkbutton(how, text=text, variable=variable, command=self._on_effects_changed)
+            self.effect_widgets.append(widget)
+            return widget
+
+        def entry(parent, variable, width=7) -> ttk.Entry:
+            widget = ttk.Entry(parent, textvariable=variable, width=width, justify="right")
+            widget.bind("<KeyRelease>", lambda e: self._on_effects_changed())
+            self.effect_widgets.append(widget)
+            return widget
+
+        def combo(parent, variable, values, width) -> ttk.Combobox:
+            widget = ttk.Combobox(parent, textvariable=variable, values=values, state="readonly", width=width)
+            widget.bind("<<ComboboxSelected>>", lambda e: self._on_effects_changed())
+            self.effect_widgets.append(widget)
+            return widget
+
+        def inline_check(parent, text: str, variable: tk.BooleanVar) -> ttk.Checkbutton:
+            widget = ttk.Checkbutton(parent, text=text, variable=variable, command=self._on_effects_changed)
+            self.effect_widgets.append(widget)
+            return widget
+
+        body = line("", check("結合", self.var_join))
+        ttk.Label(body, text="一覧の音声を上から順に 1 つにつなぐ（並べ替えは右の ↑↓）").pack(side="left")
+        ttk.Label(body, text="左右").pack(side="left", padx=(28, 6))
+        combo(body, self.var_channels, [label for _, label in fx.CHANNEL_CHOICES], 28).pack(side="left")
+        body = line("", check("切り取り", self.var_cut))
+        entry(body, self.var_cut_start, 9).pack(side="left")
+        ttk.Label(body, text="から").pack(side="left", padx=(4, 8))
+        entry(body, self.var_cut_end, 9).pack(side="left")
+        ttk.Label(body, text="まで（「12:30」「1:02:03」の形。空なら最初から・最後まで）", style="Sub.TLabel").pack(
+            side="left", padx=(4, 0))
+        body = line("", check("無音を詰める", self.var_trim_on))
+        combo(body, self.var_trim, [label for _, label in fx.TRIM_CHOICES], 42).pack(side="left")
+        inline_check(body, "ノイズゲート：話していない所を", self.var_gate).pack(side="left", padx=(28, 4))
+        combo(body, self.var_gate_db, [label for _, label in fx.GATE_CHOICES], 20).pack(side="left")
+        body = line("音量")
+        for key, label in fx.VOLUME_CHOICES:
+            radio = ttk.Radiobutton(body, text=label, value=key, variable=self.var_volume,
+                                    command=self._on_effects_changed)
+            radio.pack(side="left", padx=(0, 8))
+            self.effect_widgets.append(radio)
+            if key == fx.VOL_BOOST:
+                self.strength = StrengthControl(body, self.var_level, on_change=self._on_effects_changed)
+                self.strength.pack(side="left", padx=(0, 16))
+            elif key == fx.VOL_GAIN:
+                self.gain_entry = entry(body, self.var_gain, 6)
+                self.gain_entry.pack(side="left")
+                ttk.Label(body, text="dB").pack(side="left", padx=(4, 0))
+        body = line("", check("フェード", self.var_fade))
+        ttk.Label(body, text="始め").pack(side="left")
+        entry(body, self.var_fade_in, 5).pack(side="left", padx=(4, 0))
+        ttk.Label(body, text="秒・終わり").pack(side="left", padx=(4, 0))
+        entry(body, self.var_fade_out, 5).pack(side="left", padx=(4, 0))
+        ttk.Label(body, text="秒").pack(side="left", padx=(4, 0))
+        inline_check(body, "分割：", self.var_split).pack(side="left", padx=(28, 4))
+        entry(body, self.var_split_minutes, 5).pack(side="left")
+        ttk.Label(body, text="分ごとに分ける（名前_01・名前_02 …）").pack(side="left", padx=(4, 0))
+        ttk.Label(how, text="「小さい声を聞きやすく」は話し声を聞きやすい大きさまで上げ、声の大小をそろえます（雑音は話し声より上げない）。"
+                            "上げた所は -1 dB を超えないよう抑えます（割れない）。",
+                  style="Sub.TLabel", wraplength=1080, justify="left").grid(row=row, column=0, columnspan=2, sticky="w",
+                                                                            pady=(6, 0))
+        row += 1
+        ttk.Label(how, textvariable=self.var_effects, style="Value.TLabel", wraplength=1080, justify="left").grid(
+            row=row, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        row += 1
         listen = ttk.Frame(how)
-        listen.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        listen.grid(row=row, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.btn_play_original = ttk.Button(listen, text="▶ 元の音を聴く", command=lambda: self._play("original"))
-        self.btn_play_boosted = ttk.Button(listen, text="▶ 音量アップ後を聴く", command=lambda: self._play("boosted"))
+        self.btn_play_boosted = ttk.Button(listen, text="▶ 加工した音を聴く", command=lambda: self._play("boosted"))
         self.btn_stop = ttk.Button(listen, text="■ 止める", command=self._stop_sound)
         self.btn_play_original.pack(side="left")
         self.btn_play_boosted.pack(side="left", padx=(6, 0))
         self.btn_stop.pack(side="left", padx=(6, 0))
-        ttk.Label(listen, textvariable=self.var_preview, style="Sub.TLabel", wraplength=640, justify="left").pack(
+        ttk.Label(listen, textvariable=self.var_preview, style="Sub.TLabel", wraplength=720, justify="left").pack(
             side="left", padx=(12, 0))
 
         # 3. 形式
-        fmt = ttk.LabelFrame(outer, text=" 3. 保存の形式 ", padding=PAD)
-        fmt.grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
+        pair = ttk.Frame(outer)  # 形式と保存先は横に並べる（縦の場所を空ける）
+        pair.grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
+        pair.columnconfigure(1, weight=1)
+        fmt = ttk.LabelFrame(pair, text=" 3. 保存の形式 ", padding=PAD)
+        fmt.grid(row=0, column=0, sticky="nsew")
         row = ttk.Frame(fmt)
         row.pack(anchor="w")
         for key, label in boost.OUTPUT_CHOICES:
             ttk.Radiobutton(row, text=label, value=key, variable=self.var_format,
                             command=self._on_format_changed).pack(side="left", padx=(0, 12))
-        ttk.Label(fmt, textvariable=self.var_format_note, style="Sub.TLabel", wraplength=1000, justify="left").pack(
+        ttk.Label(fmt, textvariable=self.var_format_note, style="Sub.TLabel", wraplength=380, justify="left").pack(
             anchor="w", pady=(4, 0))
 
         # 4. 保存先
-        out = ttk.LabelFrame(outer, text=" 4. 保存先 ", padding=PAD)
-        out.grid(row=3, column=0, sticky="ew", pady=(PAD, 0))
+        out = ttk.LabelFrame(pair, text=" 4. 保存先 ", padding=PAD)
+        out.grid(row=0, column=1, sticky="nsew", padx=(PAD, 0))
         out.columnconfigure(0, weight=1)
         ttk.Entry(out, textvariable=self.var_output, state="readonly").grid(row=0, column=0, sticky="ew")
         ttk.Button(out, text="変更", command=self._choose_output).grid(row=0, column=1, padx=(6, 0))
         ttk.Button(out, text="既定に戻す", command=self._reset_output).grid(row=0, column=2, padx=(6, 0))
-        ttk.Label(out, text=f"元のファイルは変えず、「名前{boost.SUFFIX}」で保存します（同じ名前があれば番号を付け、上書きしません）。"
-                            "フォルダを指定したときは、元のフォルダ構成のまま保存します。曲名などの情報は入りません。",
-                  style="Sub.TLabel", wraplength=1000, justify="left").grid(
+        ttk.Label(out, text=f"元のファイルは変えず「名前{fx.SUFFIX}」（音量アップだけなら「名前{boost.SUFFIX}」）で保存"
+                            "（上書きしません）。フォルダは元の構成のまま保存します。曲名などの情報は入りません。",
+                  style="Sub.TLabel", wraplength=640, justify="left").grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         # 進み具合とボタン
         bottom = ttk.Frame(outer)
-        bottom.grid(row=4, column=0, sticky="ew", pady=(PAD, 0))
+        bottom.grid(row=3, column=0, sticky="ew", pady=(PAD, 0))
         bottom.columnconfigure(0, weight=1)
         self.panel = ProgressPanel(bottom, status_var=self.var_status, wraplength=1000)
         self.panel.grid(row=0, column=0, sticky="ew")
@@ -195,7 +297,7 @@ class AudioWindow(tk.Toplevel):
         actions.grid(row=1, column=0, sticky="e", pady=(PAD, 0))
         self.btn_open = ttk.Button(actions, text="保存先を開く", command=self._open_output, state="disabled")
         self.btn_cancel = ttk.Button(actions, text="中止", command=self._cancel, state="disabled")
-        self.btn_start = ttk.Button(actions, text="音量を上げる", style="Start.TButton", command=self._start)
+        self.btn_start = ttk.Button(actions, text="加工して保存", style="Start.TButton", command=self._start)
         self.btn_open.pack(side="left")
         self.btn_cancel.pack(side="left", padx=(8, 0))
         self.btn_start.pack(side="left", padx=(8, 0))
@@ -209,20 +311,20 @@ class AudioWindow(tk.Toplevel):
 
     def _choose_files(self) -> None:
         patterns = " ".join(f"*{e} *{e.upper()}" for e in sorted(boost.INPUT_EXTENSIONS))
-        paths = filedialog.askopenfilenames(parent=self, title="音量を上げる音声を選択",
+        paths = filedialog.askopenfilenames(parent=self, title="加工する音声を選択",
                                             filetypes=[("音声", patterns), ("すべてのファイル", "*.*")])
         if paths:
             self._add_sources([Path(p) for p in paths], "ファイル選択")
 
     def _choose_folder(self) -> None:
-        path = filedialog.askdirectory(parent=self, title="音量を上げる音声のフォルダを選択", mustexist=True)
+        path = filedialog.askdirectory(parent=self, title="加工する音声のフォルダを選択", mustexist=True)
         if path:
             self._add_sources([Path(path)], "フォルダ選択")
 
     def _add_sources(self, paths: List[Path], how: str) -> None:
         if self._busy() and self.worker_kind == "audio":
             self.bell()
-            messagebox.showinfo(APP_NAME, "音量を上げている最中のため受け付けませんでした。終わってから、もう一度指定してください。",
+            messagebox.showinfo(APP_NAME, "加工している最中のため受け付けませんでした。終わってから、もう一度指定してください。",
                                 parent=self)
             return
         if self.finished:
@@ -233,7 +335,7 @@ class AudioWindow(tk.Toplevel):
             if str(p) not in known:
                 self.sources.append(p)
                 known.add(str(p))
-        logger.info("音量を上げる音声を指定（%s）: %d 件", how, len(paths),
+        logger.info("加工する音声を指定（%s）: %d 件", how, len(paths),
                     extra={"event": {"type": "audio_sources", "how": how, "paths": [str(p) for p in paths]}})
         self._recollect()
 
@@ -275,7 +377,7 @@ class AudioWindow(tk.Toplevel):
         self.collection = collection
         self.result = None
         self.panel.end(f"音声を探し終わりました：{len(collection.items):,}件（合計 {_clock(collection.seconds)}）。"
-                       + ("強さと形式を選んで「音量を上げる」を押してください。" if collection.items else ""))
+                       + ("加工と形式を選んで「加工して保存」を押してください。" if collection.items else ""))
         self.tree.delete(*self.tree.get_children())
         self.by_item = {}
         for item in collection.items:
@@ -290,13 +392,13 @@ class AudioWindow(tk.Toplevel):
         problems = sum(1 for i in collection.issues if i.level != "対象外")
         if problems:
             notes.append(f"確認が必要 {problems:,}件（「対象外・エラーの一覧」で確認）")
-        self.var_summary.set(f"音量を上げる音声：{len(collection.items):,}件・合計 {_clock(collection.seconds)}"
+        self.var_summary.set(f"加工する音声：{len(collection.items):,}件・合計 {_clock(collection.seconds)}"
                              + ("／" + "／".join(notes) if notes else ""))
         children = self.tree.get_children()
         if children:
             self.tree.selection_set(children[0])
         self._refresh_output()
-        self._update_buttons()
+        self._on_effects_changed()
 
     def _selected(self) -> Optional[batch.AudioItem]:
         selection = self.tree.selection()
@@ -307,10 +409,67 @@ class AudioWindow(tk.Toplevel):
         self._show_preview_text()
         self._update_buttons()
 
-    # ================================================================ 強さ・形式・試聴
-    def _on_level_changed(self) -> None:
+    # ================================================================ 加工の設定
+    def _effects(self) -> fx.Effects:
+        """画面の選択から加工の設定を作る（入力がおかしければ ValueError）。"""
+        def number(text: str, what: str) -> float:
+            try:
+                return float(text.strip().replace("＋", "+").replace("－", "-").replace("−", "-"))
+            except ValueError:
+                raise ValueError(f"{what}は数字で入力してください（{text}）") from None
+
+        effects = fx.Effects(volume=self.var_volume.get(), level=self.var_level.get(), output=self.var_format.get(),
+                             channels=next(k for k, v in fx.CHANNEL_CHOICES if v == self.var_channels.get()),
+                             join=self.var_join.get())
+        if effects.volume == fx.VOL_GAIN:
+            effects.gain_db = number(self.var_gain.get(), "音量（dB）")
+        if self.var_gate.get():
+            effects.gate = True
+            effects.gate_db = next(k for k, v in fx.GATE_CHOICES if v == self.var_gate_db.get())
+        if self.var_trim_on.get():
+            effects.trim = next(k for k, v in fx.TRIM_CHOICES if v == self.var_trim.get())
+        if self.var_fade.get():
+            effects.fade_in = number(self.var_fade_in.get() or "0", "フェードの秒数")
+            effects.fade_out = number(self.var_fade_out.get() or "0", "フェードの秒数")
+        if self.var_cut.get():
+            effects.cut_start = fx.parse_time(self.var_cut_start.get())
+            effects.cut_end = fx.parse_time(self.var_cut_end.get())
+            if not effects.cutting:
+                raise ValueError("切り取りの始まりか終わりを入力してください")
+        if self.var_split.get():
+            effects.split_minutes = number(self.var_split_minutes.get(), "分割の長さ（分）")
+        effects.validate()
+        return effects
+
+    def _on_effects_changed(self) -> None:
         self._stop_sound()
+        self.strength.set_enabled(self.var_volume.get() == fx.VOL_BOOST)
+        self.gain_entry.configure(state="normal" if self.var_volume.get() == fx.VOL_GAIN else "disabled")
+        try:
+            effects = self._effects()
+            text = f"かける加工：{effects.describe()}"
+            if effects.join and self._count() > 1:
+                text += f"（{self._count():,}件を 1 つに）"
+        except ValueError as exc:
+            text = f"⚠ {exc}"
+        self.var_effects.set(text)
         self._show_preview_text()
+        self._update_buttons()
+
+    def _move(self, delta: int) -> None:
+        """一覧の並び（結合の順）を入れ替える。"""
+        selection = self.tree.selection()
+        if not selection or self.collection is None or self._busy():
+            return
+        iid = selection[0]
+        index = self.tree.index(iid)
+        target = index + delta
+        if not 0 <= target < len(self.collection.items):
+            return
+        items = self.collection.items
+        items[index], items[target] = items[target], items[index]
+        self.tree.move(iid, "", target)
+        self.tree.see(iid)
 
     def _on_format_changed(self) -> None:
         key = self.var_format.get()
@@ -332,7 +491,8 @@ class AudioWindow(tk.Toplevel):
             return
         preview = self._current_preview(item)
         if preview is None:
-            self.var_preview.set("最初の 3 分から、声のある 15 秒を選んで聴き比べられます。")
+            self.var_preview.set("最初の 3 分から声のある 15 秒を選んで、音量・ノイズゲート・左右の効き具合を聴き比べられます"
+                                 "（切り取り・無音を詰める・フェード・分割・結合は、保存した結果で確かめてください）。")
         else:
             self.var_preview.set(f"{_clock(preview.start)}〜{_clock(preview.start + preview.seconds)} の 15 秒："
                                  f"話し声 {preview.before_db:.0f} dB → {preview.after_db:.0f} dB")
@@ -341,21 +501,31 @@ class AudioWindow(tk.Toplevel):
         item = self._selected()
         if item is None or winsound is None or self._busy():
             return
-        level = self.var_level.get()
+        try:
+            effects = self._effects()
+        except ValueError as exc:
+            messagebox.showwarning(APP_NAME, str(exc), parent=self)
+            return
         preview = self._current_preview(item)
         if preview is None:
             self._stop_sound()  # 鳴っている試聴のファイルを作り直すので、先に止める
             self.play_after = which
-            self.preview_key = (str(item.path), level)
+            self.preview_key = self._preview_key(item)
             self.panel.begin(None, "試しに聴く音を作っています…")
             info = item.info
-            self._run("preview", lambda cancel, progress, run_id: boost.make_preview(
-                info, level, cancel=cancel, step=lambda part, text: progress("preview", part, 1, text)))
+            self._run("preview", lambda cancel, progress, run_id: fx.make_preview(
+                info, effects, cancel=cancel, step=lambda part, text: progress("preview", part, 1, text)))
             return
         self._sound(preview.original if which == "original" else preview.boosted)
 
-    def _current_preview(self, item: batch.AudioItem) -> Optional[boost.Preview]:
-        if self.preview is not None and self.preview_key == (str(item.path), self.var_level.get()):
+    def _preview_key(self, item: batch.AudioItem) -> Tuple[str, str]:
+        try:
+            return str(item.path), repr(self._effects().for_preview())
+        except ValueError:
+            return str(item.path), ""
+
+    def _current_preview(self, item: batch.AudioItem) -> Optional[fx.Preview]:
+        if self.preview is not None and self.preview_key == self._preview_key(item):
             return self.preview
         return None
 
@@ -372,7 +542,7 @@ class AudioWindow(tk.Toplevel):
             except RuntimeError:
                 pass
 
-    def _on_preview(self, preview: boost.Preview) -> None:
+    def _on_preview(self, preview: fx.Preview) -> None:
         self.panel.end("試しに聴く音を作りました。")
         self.preview = preview  # preview_key は作り始めたときに決めてある
         self._show_preview_text()
@@ -412,7 +582,10 @@ class AudioWindow(tk.Toplevel):
 
     def _update_buttons(self) -> None:
         busy = self._busy()
-        self.btn_start.configure(state="normal" if self._count() and not busy else "disabled")
+        valid = not self.var_effects.get().startswith("⚠")
+        self.btn_start.configure(state="normal" if self._count() and not busy and valid else "disabled")
+        for widget in (self.btn_up, self.btn_down):
+            widget.configure(state="normal" if self._count() > 1 and not busy else "disabled")
         self.btn_cancel.configure(state="normal" if busy else "disabled")
         for widget in (self.btn_files, self.btn_folder, self.btn_clear, self.chk_recursive):
             widget.configure(state="disabled" if busy and self.worker_kind == "audio" else "normal")
@@ -429,7 +602,7 @@ class AudioWindow(tk.Toplevel):
         return issues
 
     def _run(self, kind: str, func) -> None:
-        event_log.operation({"collect": "音声を集める", "audio": "音量を上げ始める", "preview": "試しに聴く"}.get(kind, kind),
+        event_log.operation({"collect": "音声を集める", "audio": "加工を始める", "preview": "試しに聴く"}.get(kind, kind),
                             screen=event_log.SCREEN_AUDIO)
         self.cancel_event = threading.Event()
         cancel, events = self.cancel_event, self.events
@@ -449,7 +622,7 @@ class AudioWindow(tk.Toplevel):
 
                     stage = {"collect": batch.STAGE_COLLECT, "preview": "試しに聴く"}.get(kind, batch.STAGE)
                     events.put(("failed", kind, record_failure(logger, "", stage, exc,
-                                                               symptom="音量アップ全体が止まりました"
+                                                               symptom="音声の加工全体が止まりました"
                                                                if kind == "audio" else "")))
 
         self.worker = threading.Thread(target=work, name=f"photo-cleaner-audio-{kind}", daemon=True)
@@ -459,24 +632,29 @@ class AudioWindow(tk.Toplevel):
     def _start(self) -> None:
         if self.collection is None or not self.collection.items or self._busy():
             return
+        try:
+            effects = self._effects()
+        except ValueError as exc:
+            messagebox.showwarning(APP_NAME, str(exc), parent=self)
+            return
         self._stop_sound()
         items = list(self.collection.items)
-        choice, level = self.var_format.get(), self.var_level.get()
         output_dir = self.custom_output or self._default_output()
-        if len(items) > 1:
+        if len(items) > 1 or effects.join:
             where = str(output_dir) if output_dir else "それぞれ元の音声と同じフォルダ"
-            if not messagebox.askyesno(APP_NAME, f"{len(items):,}件（合計 {_clock(self.collection.seconds)}）の音量を上げます。\n\n"
-                                                 f"強さ：{level}（{boost.LEVEL_NAMES[level]}）\n保存先：{where}\n"
+            what = f"{len(items):,}件を 1 つにつなぎます" if effects.join and len(items) > 1 else \
+                f"{len(items):,}件（合計 {_clock(self.collection.seconds)}）を加工します"
+            if not messagebox.askyesno(APP_NAME, f"{what}。\n\n加工：{effects.describe()}\n保存先：{where}\n"
                                                  "元のファイルは変更しません。よろしいですか？", parent=self):
                 return
         report_dir = current_log_dir()
-        self.panel.begin(make_stages([("boost", "音量アップ", 1)]), "音量を上げています…")
-        self._run("audio", lambda cancel, progress, run_id: batch.boost_many(
-            items, choice, level, output_dir, cancel, progress, report_dir, run_id))
+        self.panel.begin(make_stages([("audio", "音声の加工", 1)]), "加工しています…")
+        self._run("audio", lambda cancel, progress, run_id: batch.process_many(
+            items, effects, output_dir, cancel, progress, report_dir, run_id))
 
     def _cancel(self) -> None:
         if self._busy():
-            logger.info("音量アップの中止ボタンが押されました（%s）", self.worker_kind)
+            logger.info("音声の加工の中止ボタンが押されました（%s）", self.worker_kind)
             event_log.operation("中止を押した", screen=event_log.SCREEN_AUDIO)
             self.cancel_event.set()
             self.var_status.set("中止しています…")
@@ -540,27 +718,34 @@ class AudioWindow(tk.Toplevel):
         self.finished = True
         self.panel.end(completed=not result.cancelled)
         self.panel.var_time.set(f"かかった時間 {format_duration(result.seconds)}")
-        ok, errors = len(result.results), result.error_count
-        self.btn_open.configure(state="normal" if ok else "disabled")
-        if result.total == 1 and ok == 1:
-            r = result.results[0]
-            notes = "（" + "・".join(r.notes) + "）" if r.notes else ""
-            self.var_status.set(f"保存しました：{r.output}\n話し声の大きさ {r.before_db:.0f} dB → {r.after_db:.0f} dB"
-                                f"（{r.gain_db:+.0f} dB）・いちばん大きい所 {r.peak_db:.1f} dB{notes}")
+        outputs, errors = result.results, result.error_count
+        self.btn_open.configure(state="normal" if outputs else "disabled")
+        if result.jobs == 1 and outputs and not errors:
+            r = outputs[0]
+            notes = sorted({n for o in outputs for n in o.notes})
+            where = str(r.output) if len(outputs) == 1 else f"{r.output.parent}（{len(outputs):,}個に分けました：" \
+                f"{outputs[0].output.name} 〜 {outputs[-1].output.name}）"
+            length = sum(o.seconds for o in outputs)
+            text = f"保存しました：{where}\n{r.effects}・長さ {_clock(length)}"
+            if r.effects and ("聞きやすく" in r.effects or "音量" in r.effects or "ノーマライズ" in r.effects):
+                text += f"・話し声の大きさ {r.before_db:.0f} dB → {r.after_db:.0f} dB"
+            if notes:
+                text += "（" + "・".join(notes) + "）"
+            self.var_status.set(text)
         else:
-            head = "中止しました" if result.cancelled else "音量アップが終わりました"
-            text = f"{head}：{result.total:,}件中 {ok:,}件を保存"
+            head = "中止しました" if result.cancelled else "加工が終わりました"
+            text = f"{head}：{result.jobs:,}件中 {result.done_jobs:,}件を保存（ファイル {len(outputs):,}個）"
             if errors:
                 text += f"／エラー {errors:,}件（「対象外・エラーの一覧」と、なぜなぜ分析シートで確認できます）"
             if result.report_path:
                 text += f"\n結果の一覧：{result.report_path}"
             self.var_status.set(text)
-        self.var_status.set(self.var_status.get() + "\n同じ音声を別の強さ・形式でも保存できます。新しく指定すると、選び直しになります。")
-        if errors and result.total == 1:
+        self.var_status.set(self.var_status.get() + "\n同じ音声を別の加工・形式でも保存できます。新しく指定すると、選び直しになります。")
+        if errors and result.jobs == 1:
             issue = next(i for i in result.issues if i.level == ERROR)
             title = CATALOG.get(issue.code, ("",))[0]
             whys = "\n".join(f"なぜ{n}：{w}" for n, w in enumerate(issue.whys[:3], start=1))
-            messagebox.showerror(APP_NAME, f"音量を上げられませんでした。\n\n[{issue.code}] {title}\n{whys}\n\n"
+            messagebox.showerror(APP_NAME, f"加工できませんでした。\n\n[{issue.code}] {title}\n{whys}\n\n"
                                            f"対処：{issue.remedy}\n\n{issue.number_text}\n実行ID：{issue.run_id}",
                                  parent=self)
 
@@ -605,7 +790,7 @@ class AudioWindow(tk.Toplevel):
 
     def _close(self) -> None:
         if self._busy() and self.worker_kind == "audio":
-            if not messagebox.askyesno(APP_NAME, "音量を上げている最中です。中止して閉じますか？", parent=self):
+            if not messagebox.askyesno(APP_NAME, "加工している最中です。中止して閉じますか？", parent=self):
                 return
         self.cancel_event.set()
         self._stop_sound()
