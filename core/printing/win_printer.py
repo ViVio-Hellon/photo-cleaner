@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import struct
 import sys
 import threading
@@ -28,7 +29,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.models import FileIssue
 from core.printing import layout as lay
-from core.printing.job import PrintPhoto, plan_pages
+from core.printing.job import PrintPhoto, fit_problems, plan_pages
 from core.printing.render import ALIGN_LEFT, PainterError, draw_page
 from utils.file_utils import Cancelled, check_cancel
 from utils.logging_utils import note_activity
@@ -185,6 +186,43 @@ def _api():
     return api
 
 
+@dataclass
+class PageMetrics:
+    """プリンターの用紙と、印刷できる範囲（GetDeviceCaps の値。点）。"""
+
+    dpi: Tuple[int, int]
+    offset: Tuple[int, int]  # 用紙の左上から、印刷できる範囲の左上まで
+    paper_px: Tuple[int, int]  # 用紙全体
+    printable_px: Tuple[int, int]  # 印刷できる範囲
+
+    @property
+    def paper_mm(self) -> Tuple[float, float]:
+        return self.paper_px[0] / self.dpi[0] * 25.4, self.paper_px[1] / self.dpi[1] * 25.4
+
+    @property
+    def edges_mm(self) -> Tuple[float, float, float, float]:
+        """印刷できない縁（ミリ。左・上・右・下）。"""
+        (dx, dy), (ox, oy) = self.dpi, self.offset
+        right = self.paper_px[0] - self.printable_px[0] - ox
+        bottom = self.paper_px[1] - self.printable_px[1] - oy
+        # 0.01mm 単位で切り上げる（小さく見積もって、印刷できない所に描かないように）
+        return tuple(math.ceil(max(0, v) * 25.4 / d * 100 - 1e-6) / 100  # type: ignore[return-value]
+                     for v, d in ((ox, dx), (oy, dy), (right, dx), (bottom, dy)))
+
+    @property
+    def orientation(self) -> str:
+        return lay.LANDSCAPE if self.paper_px[0] > self.paper_px[1] else lay.PORTRAIT
+
+
+def page_metrics(cap) -> PageMetrics:
+    """cap(番号) で GetDeviceCaps の値を読む関数から、用紙と印刷できる範囲を読む。"""
+    metrics = PageMetrics((cap(LOGPIXELSX), cap(LOGPIXELSY)), (cap(PHYSICALOFFSETX), cap(PHYSICALOFFSETY)),
+                          (cap(PHYSICALWIDTH), cap(PHYSICALHEIGHT)), (cap(HORZRES), cap(VERTRES)))
+    if min(metrics.dpi) <= 0 or min(metrics.paper_px) <= 0 or min(metrics.printable_px) <= 0:
+        raise PrintError("プリンターの用紙の大きさを読み取れません")
+    return metrics
+
+
 # ---------------------------------------------------------------- プリンターを選ぶ
 
 def patch_devmode(devmode: bytes, orientation: Optional[str] = None, a4: bool = False,
@@ -317,6 +355,25 @@ def max_copies(name: str, devmode: Optional[bytes] = None) -> int:
     return max(1, result)
 
 
+def printable_edges(name: str, orientation: str, devmode: Optional[bytes] = None
+                    ) -> Tuple[Tuple[float, float, float, float], str]:
+    """プリンターが印刷できない縁（ミリ。左・上・右・下）と、そのときの用紙の向き。
+
+    プレビューを印刷と同じ余白で並べるために使う（別スレッドで呼んでよい）。
+    """
+    api = _api()
+    settings = printer_settings(name, orientation, devmode)
+    buf = ctypes.create_string_buffer(settings, len(settings))
+    hdc = api.gdi32.CreateDCW(None, name, None, buf)
+    if not hdc:
+        raise PrintError(f"プリンター「{name}」を開けません（電源・接続を確かめてください）")
+    try:
+        metrics = page_metrics(lambda index: api.gdi32.GetDeviceCaps(hdc, index))
+    finally:
+        api.gdi32.DeleteDC(hdc)
+    return metrics.edges_mm, metrics.orientation
+
+
 def prepare(name: str, orientation: str, devmode: Optional[bytes], from_page: int, to_page: int, copies: int,
             output: Optional[str] = None) -> PrinterChoice:
     """印刷に使う設定をそろえる（別スレッドで呼んでよい。ネットワークのプリンターは少し時間がかかる）。"""
@@ -378,7 +435,7 @@ class _Painter:
         box = self.rect(r)
         self.api.user32.FillRect(self.hdc, ctypes.byref(box), self.gray)
         self.api.user32.FrameRect(self.hdc, ctypes.byref(box), self.line)
-        self.text(message, r, 3.0)
+        self.text(message, r, lay.PLACEHOLDER_TEXT_MM)
 
     def image(self, raster, r: lay.Rect) -> None:
         """写真を描く。大きな写真は横長の帯に分けて送る（プリンターによっては一度に送れる量に限りがある）。"""
@@ -424,28 +481,37 @@ def print_photos(choice: PrinterChoice, photos: Sequence[PrintPhoto], settings: 
     painter = None
     doc_started = False
     try:
-        cap = api.gdi32.GetDeviceCaps
-        dpi = (cap(hdc, LOGPIXELSX), cap(hdc, LOGPIXELSY))
-        offset = (cap(hdc, PHYSICALOFFSETX), cap(hdc, PHYSICALOFFSETY))
-        paper_px = (cap(hdc, PHYSICALWIDTH), cap(hdc, PHYSICALHEIGHT))
-        if min(dpi) <= 0 or min(paper_px) <= 0:
-            raise PrintError("プリンターの用紙の大きさを読み取れません")
-        paper_mm = (paper_px[0] / dpi[0] * 25.4, paper_px[1] / dpi[1] * 25.4)
-        # プリンターの画面で用紙や向きが変えられたときは、実際の用紙に合わせて並べ直す
-        actual = replace(settings, orientation=lay.LANDSCAPE if paper_mm[0] > paper_mm[1] else lay.PORTRAIT,
-                         paper_mm=(min(paper_mm), max(paper_mm)))
+        metrics = page_metrics(lambda index: api.gdi32.GetDeviceCaps(hdc, index))
+        dpi, offset, paper_mm = metrics.dpi, metrics.offset, metrics.paper_mm
+        # プリンターの画面で用紙や向きが変えられたときは、実際の用紙に合わせて並べ直す。
+        # 余白は、このプリンターが印刷できない縁を見て決める（縁が余白より広い辺だけ広げる）
+        actual = replace(settings, orientation=metrics.orientation, paper_mm=(min(paper_mm), max(paper_mm)),
+                         printer_edges_mm=metrics.edges_mm)
+        for side, edge, used in lay.widened_sides(actual):
+            outcome.notes.append(f"このプリンターは{side}の端から {edge:.1f}mm が印刷できないため、"
+                                 f"{side}の余白を {used:.1f}mm にしました")
         if actual.orientation != settings.orientation:
             outcome.notes.append("プリンターの画面で用紙の向きが変えられたため、その向きで並べ直しました")
         if abs(min(paper_mm) - lay.A4_MM[0]) > 3 or abs(max(paper_mm) - lay.A4_MM[1]) > 3:
             outcome.notes.append(f"用紙が A4 ではありません（{paper_mm[0]:.0f}×{paper_mm[1]:.0f}mm）。"
                                  "その用紙に合わせて並べました")
-        pages = plan_pages(photos, actual)
+        frame = lay.page_frame(actual)
+        pages = plan_pages(photos, actual, frame)
+        # 送る前に、全部のページの描くものが余白の内側・印刷できる範囲の内側にあるかを点の単位で確かめる
+        problems = fit_problems(pages, frame, actual, dpi, offset, metrics.printable_px)
+        if problems:
+            logger.error("余白に収まらないため印刷しません: %s", " / ".join(problems[:5]),
+                         extra={"event": {"type": "print_fit_failed", "problems": problems[:20],
+                                          "edges_mm": list(metrics.edges_mm)}})
+            raise PrintError("用紙の余白に収まらないものがあるため、印刷を止めました：" + problems[0])
         # プリンターが部数に対応していないときは、1 部ずつ（全部のページを）繰り返して送る
         selected = [p for p in pages if choice.from_page <= p.number <= choice.to_page] * max(1, choice.repeat)
         total = sum(len(p.placed) for p in selected)
         logger.info("印刷開始: %s（%d dpi・用紙 %.0f×%.0fmm・%d ページ・%d 枚）", choice.device, dpi[0], *paper_mm,
                     len(selected), total, extra={"event": {
                         "type": "print_start", "device": choice.device, "dpi": list(dpi), "offset": list(offset),
+                        "printable_px": list(metrics.printable_px), "edges_mm": list(metrics.edges_mm),
+                        "margins_mm": list(lay.margins(actual)),
                         "paper_mm": [round(paper_mm[0], 1), round(paper_mm[1], 1)], "pages": len(selected),
                         "photos": total, "settings": settings.__dict__}})
         info = api.DOCINFOW()
@@ -459,7 +525,6 @@ def print_photos(choice: PrinterChoice, photos: Sequence[PrintPhoto], settings: 
             raise PrintError(f"印刷を始められません（エラー {ctypes.get_last_error()}）")
         doc_started = True
         painter = _Painter(api, hdc, dpi, offset)
-        frame = lay.page_frame(actual)
         done = 0
 
         def on_photo(placed) -> None:

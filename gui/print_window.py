@@ -70,7 +70,11 @@ class PrintWindow(tk.Toplevel):
         self.var_caption = tk.StringVar(value=dict(lay.CAPTIONS)[lay.CAPTION_NONE])
         self.var_title = tk.StringVar()
         self.var_page_numbers = tk.BooleanVar(value=True)
-        self.var_margin = tk.StringVar(value="10")
+        self.var_margin = tk.StringVar(value=f"{lay.DEFAULT_MARGIN_MM:g}")
+        self.var_margin_note = tk.StringVar(value="")
+        # プリンターが印刷できない縁（プリンター・向き・設定ごと）。プレビューも印刷と同じ余白で並べるため
+        self.printer_edges: Dict[tuple, Optional[tuple]] = {}
+        self.edges_pending: set = set()
         self.var_enhance = tk.StringVar(value=en.NONE)
         self.var_enhance_level = tk.IntVar(value=en.DEFAULT_LEVEL)
         self.var_enhance_note = tk.StringVar(value=en.DESCRIPTIONS[en.NONE])
@@ -101,7 +105,7 @@ class PrintWindow(tk.Toplevel):
         self.after(100, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._close)
         for var in (self.var_orientation, self.var_arrangement, self.var_fit, self.var_rotate, self.var_caption,
-                    self.var_title, self.var_page_numbers, self.var_margin):
+                    self.var_title, self.var_page_numbers, self.var_margin, self.var_printer):
             var.trace_add("write", lambda *a: self._schedule_refresh())
         self._refresh()
         if initial:
@@ -247,6 +251,9 @@ class PrintWindow(tk.Toplevel):
         ttk.Combobox(line, textvariable=self.var_margin, values=MARGINS, state="readonly", width=4).pack(
             side="left", padx=(6, 0))
         ttk.Label(line, text="mm").pack(side="left", padx=(4, 0))
+        ttk.Label(mid, textvariable=self.var_margin_note, style="Sub.TLabel", wraplength=300,
+                  justify="left").grid(row=row, column=0, sticky="w", pady=(4, 0))
+        row += 1
 
         # 3. プレビュー
         right = ttk.LabelFrame(outer, text=" 3. プレビュー ", padding=PAD)
@@ -321,12 +328,67 @@ class PrintWindow(tk.Toplevel):
         try:
             margin = float(self.var_margin.get())
         except ValueError:
-            margin = 10.0
+            margin = lay.DEFAULT_MARGIN_MM
+        edges = self.printer_edges.get(self._edges_key()) or (0.0, 0.0, 0.0, 0.0)
         return lay.PrintSettings(orientation=self.var_orientation.get(), arrangement=arrangement,
                                  fit=self.var_fit.get(), auto_rotate=bool(self.var_rotate.get()), caption=caption,
                                  title=self.var_title.get(), page_numbers=bool(self.var_page_numbers.get()),
                                  margin_mm=margin, enhance=self.var_enhance.get(),
-                                 enhance_level=self.var_enhance_level.get())
+                                 enhance_level=self.var_enhance_level.get(), printer_edges_mm=tuple(edges))
+
+    # ---------------------------------------------------------------- プリンターの印刷できない縁
+    def _edges_key(self) -> Optional[tuple]:
+        printer = self._printer()
+        if printer is None:
+            return None
+        devmode = self.printer_devmodes.get(printer.name)
+        return printer.name, self.var_orientation.get(), hash(devmode) if devmode else 0
+
+    def _ensure_edges(self) -> None:
+        """選んでいるプリンターの、印刷できない縁を調べる（まだなら。裏で調べ、分かったら並べ直す）。"""
+        key = self._edges_key()
+        if key is None or key in self.printer_edges or key in self.edges_pending:
+            return
+        self.edges_pending.add(key)
+        name, orientation, _ = key
+        devmode = self.printer_devmodes.get(name)
+
+        def work() -> None:
+            try:
+                edges, paper = win_printer.printable_edges(name, orientation, devmode)
+                if paper != orientation:  # プリンターが向きを変えなかった：どの辺か分からないので、いちばん広い縁を全部の辺に
+                    edges = (max(edges),) * 4
+                self.events.put(("edges", key, edges, None))
+            except Exception as exc:
+                self.events.put(("edges", key, None, exc))
+
+        threading.Thread(target=work, name="photo-cleaner-printer-edges", daemon=True).start()
+
+    def _on_edges(self, key: tuple, edges, error) -> None:
+        self.edges_pending.discard(key)
+        self.printer_edges[key] = edges
+        if error is not None:
+            logger.warning("プリンターの印刷できない縁を調べられません: %s（%s）", key[0], error)
+        else:
+            logger.info("プリンターの印刷できない縁: %s 左 %.1f・上 %.1f・右 %.1f・下 %.1f mm", key[0], *edges)
+        self._schedule_refresh()
+
+    def _margin_note(self, settings: lay.PrintSettings) -> str:
+        key = self._edges_key()
+        if key is None:
+            return "印刷のときに、プリンターが印刷できない縁を確かめて、余白の内側に収めます。"
+        if key in self.edges_pending or key not in self.printer_edges:
+            return "プリンターが印刷できない縁を調べています…"
+        if self.printer_edges[key] is None:
+            return "プリンターが印刷できない縁を調べられませんでした（印刷のときにもう一度確かめます）。"
+        widened = lay.widened_sides(settings)
+        if not widened:
+            return (f"このプリンターの印刷できない縁は最大 {max(settings.printer_edges_mm):.1f}mm です。"
+                    f"余白 {settings.margin_mm:g}mm の内側に収まります。")
+        edges = "、".join(f"{side}の端から {edge:.1f}mm" for side, edge, _ in widened)
+        used = "、".join(f"{side} {used:.1f}mm" for side, _, used in widened)
+        return f"このプリンターは{edges} が印刷できないため、余白を{used} にします（ほかの辺は {settings.margin_mm:g}mm。" \
+               "プレビューにも反映）。"
 
     def _on_enhance_changed(self) -> None:
         self.strength.set_enabled(self.var_enhance.get() != en.NONE)
@@ -360,7 +422,9 @@ class PrintWindow(tk.Toplevel):
     def _refresh(self) -> None:
         """並べ方を計算し直して、プレビューを描き直す。"""
         self._refresh_job = None
+        self._ensure_edges()
         settings = self.settings()
+        self.var_margin_note.set(self._margin_note(settings))
         try:
             frame = lay.page_frame(settings)
             self.pages = job.plan_pages(self.photos, settings, frame)
@@ -540,6 +604,10 @@ class PrintWindow(tk.Toplevel):
         canvas.create_rectangle(ox + 3, oy + 3, ox + width * scale + 3, oy + height * scale + 3, fill="#9a9a9a",
                                 outline="")
         canvas.create_rectangle(ox, oy, ox + width * scale, oy + height * scale, fill="white", outline="#888888")
+        if any(settings.printer_edges_mm):  # プリンターが印刷できない縁（この線の外は印刷されない）
+            left, top, right, bottom = settings.printer_edges_mm
+            canvas.create_rectangle(ox + left * scale, oy + top * scale, ox + (width - right) * scale,
+                                    oy + (height - bottom) * scale, outline="#e3a3a3", dash=(1, 3))
         if self.frame_error:
             canvas.create_text(cw / 2, ch / 2, text=self.frame_error, width=width * scale - 40, fill="#b00020")
             self.var_page.set("")
@@ -693,6 +761,7 @@ class PrintWindow(tk.Toplevel):
         if paper and paper != win_printer.DMPAPER_A4:
             notes.append("用紙が A4 以外になっています（印刷のときは、その用紙に合わせて並べます）")
         self.var_status.set(f"「{printer.name}」の設定を変えました。" + "　".join(notes))
+        self._schedule_refresh()  # 用紙・設定が変わったので、印刷できない縁を調べ直して並べ直す
 
     def _pages_to_print(self):
         mode = self.var_page_mode.get()
@@ -852,6 +921,8 @@ class PrintWindow(tk.Toplevel):
                     messagebox.showerror(APP_NAME, f"[{issue.code}] {issue.message}\n\n{issue.number_text}\n"
                                                    f"実行ID：{issue.run_id}",
                                          parent=self)
+                elif kind == "edges":
+                    self._on_edges(event[1], event[2], event[3])
                 elif kind == "printers":
                     self._on_printers(event[1], event[2])
                 elif kind == "drop":

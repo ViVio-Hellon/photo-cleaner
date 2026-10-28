@@ -6,7 +6,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.diagnostics import record_failure
 from core.imaging import converter
@@ -84,3 +84,59 @@ def plan_pages(photos: Sequence[PrintPhoto], settings: lay.PrintSettings,
             page.placed.append(Placed(photo, slot, rotate, drawn, caption))
         pages.append(page)
     return pages
+
+
+def fit_problems(pages: Sequence[PagePlan], frame: lay.PageFrame, settings: lay.PrintSettings,
+                 dpi: Optional[Tuple[int, int]] = None, offset: Tuple[int, int] = (0, 0),
+                 printable_px: Optional[Tuple[int, int]] = None) -> List[str]:
+    """描くものすべてが余白の内側に収まるかを確かめる。はみ出すものの説明を返す（空なら全部収まる）。
+
+    確かめること:
+      ・タイトル・ページ番号・写真の枠・写真の下の文字・各写真の描く範囲が、余白の内側にある（ミリ）
+      ・写真は自分の枠の中にある。文字は 1 行の高さが枠に入る
+      ・dpi を渡したときは、点（ドット）に直した範囲でも余白の内側にある
+      ・printable_px（プリンターが印刷できる範囲の幅・高さ。点）を渡したときは、その中にある
+    """
+    inner = lay.inner_area(settings)
+    eps = 1e-6
+    problems: List[str] = []
+
+    def inside(outer: lay.Rect, r: lay.Rect) -> bool:
+        return (r.x >= outer.x - eps and r.y >= outer.y - eps and r.right <= outer.right + eps
+                and r.bottom <= outer.bottom + eps and r.w > 0 and r.h > 0)
+
+    def check(name: str, r: lay.Rect, text_mm: Optional[float] = None) -> None:
+        if not inside(inner, r):
+            problems.append(f"{name}が余白の内側に収まりません（{r.x:.2f}, {r.y:.2f} 〜 {r.right:.2f}, "
+                            f"{r.bottom:.2f} mm・余白の内側は {inner.x:.2f}, {inner.y:.2f} 〜 {inner.right:.2f}, "
+                            f"{inner.bottom:.2f} mm）")
+            return
+        if text_mm is not None and text_mm * lay.TEXT_LINE > r.h + eps:
+            problems.append(f"{name}の文字（{text_mm:.1f}mm）が枠の高さ（{r.h:.1f}mm）に入りません")
+        if dpi is None:
+            return
+        x, y, w, h = lay.to_device(r, dpi, offset)
+        # 点にした範囲を用紙の上のミリに戻して、余白の内側か確かめる
+        left, top = (x + offset[0]) * 25.4 / dpi[0], (y + offset[1]) * 25.4 / dpi[1]
+        right, bottom = (x + offset[0] + w) * 25.4 / dpi[0], (y + offset[1] + h) * 25.4 / dpi[1]
+        if not inside(inner, lay.Rect(left, top, right - left, bottom - top)):
+            problems.append(f"{name}が、点（{dpi[0]}dpi）に直すと余白からはみ出します")
+        elif printable_px is not None and (x < 0 or y < 0 or x + w > printable_px[0] or y + h > printable_px[1]):
+            problems.append(f"{name}が、プリンターの印刷できる範囲からはみ出します（点 {x}, {y} 〜 {x + w}, {y + h}・"
+                            f"印刷できる範囲 {printable_px[0]}×{printable_px[1]}）")
+
+    if frame.title is not None:
+        check("タイトル", frame.title, lay.TITLE_TEXT_MM)
+    if frame.footer is not None:
+        check("ページ番号", frame.footer, lay.FOOTER_TEXT_MM)
+    for i, slot in enumerate(frame.slots, start=1):
+        check(f"{i}番目の写真の枠", slot.photo, lay.PLACEHOLDER_TEXT_MM)
+        if slot.caption is not None:
+            check(f"{i}番目の写真の下の文字", slot.caption, lay.CAPTION_TEXT_MM)
+    for page in pages:
+        for placed in page.placed:
+            name = f"{page.number}ページ目の「{placed.photo.path.name}」"
+            if not inside(placed.slot.photo, placed.drawn):
+                problems.append(f"{name}が自分の枠からはみ出します")
+            check(name, placed.drawn)
+    return problems

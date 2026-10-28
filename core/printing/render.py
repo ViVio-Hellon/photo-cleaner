@@ -38,7 +38,7 @@ def draw_page(painter, page: PagePlan, frame: lay.PageFrame, settings: lay.Print
     """
     drawn, issues = 0, []
     if page.title and frame.title is not None:
-        painter.text(page.title, frame.title, lay.TITLE_MM * 0.5, ALIGN_LEFT, True)
+        painter.text(page.title, frame.title, lay.TITLE_TEXT_MM, ALIGN_LEFT, True)
     for placed in page.placed:
         if on_photo:
             on_photo(placed)
@@ -49,9 +49,9 @@ def draw_page(painter, page: PagePlan, frame: lay.PageFrame, settings: lay.Print
         else:
             issues.append(issue)
         if placed.caption and placed.slot.caption is not None:
-            painter.text(placed.caption, placed.slot.caption, lay.CAPTION_MM * 0.6, ALIGN_CENTER, False)
+            painter.text(placed.caption, placed.slot.caption, lay.CAPTION_TEXT_MM, ALIGN_CENTER, False)
     if frame.footer is not None:
-        painter.text(page.footer_text(), frame.footer, lay.FOOTER_MM * 0.5, ALIGN_CENTER, False)
+        painter.text(page.footer_text(), frame.footer, lay.FOOTER_TEXT_MM, ALIGN_CENTER, False)
     return drawn, issues
 
 

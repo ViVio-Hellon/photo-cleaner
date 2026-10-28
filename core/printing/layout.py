@@ -2,6 +2,14 @@
 
 長さはすべてミリメートル（用紙の左上が原点）。プリンターに出すときは
 to_device() でプリンターの点（ドット）に直す。
+
+余白（既定 5mm）の内側に必ず収める:
+  ・余白は用紙の端から測る。プリンターには物理的に印刷できない縁（レーザーで約 4.2mm、
+    インクジェットは下だけ 5mm を超える機種もある）があるので、縁が余白より広い辺は、
+    その辺だけ「縁 + 0.5mm」まで余白を広げる（margins()）
+  ・ミリ → 点の丸めは、いつも内側へ寄せる（左・上は切り上げ、右・下は切り捨て）
+  ・印刷の前に、描くものすべてが余白の内側・プリンターが印刷できる範囲の内側にあるかを
+    点の単位で確かめる（core/printing/job.py の fit_problems）
 """
 
 from __future__ import annotations
@@ -33,6 +41,15 @@ CAPTIONS = [
 TITLE_MM = 10.0  # ページ上のタイトルの高さ
 FOOTER_MM = 6.0  # ページ番号の高さ
 CAPTION_MM = 5.0  # 写真の下の文字の高さ
+# 文字の大きさ（ミリ）。枠の高さに対して、1 行が実際に使う高さ（文字の大きさ × TEXT_LINE）が収まる大きさにする
+TITLE_TEXT_MM = TITLE_MM * 0.5
+FOOTER_TEXT_MM = FOOTER_MM * 0.5
+CAPTION_TEXT_MM = CAPTION_MM * 0.6
+PLACEHOLDER_TEXT_MM = 3.0
+TEXT_LINE = 1.45  # 文字の大きさに対する 1 行の高さの目安（メイリオ UI は約 1.3。余裕を見て 1.45）
+DEFAULT_MARGIN_MM = 5.0
+EDGE_SAFETY_MM = 0.5  # プリンターの印刷できない縁が余白より広いとき、縁からさらに空ける分
+SIDE_NAMES = ("左", "上", "右", "下")
 MAX_PRINT_DPI = 300  # 写真をこれより細かく読み込まない（メモリ節約。写真の印刷には十分）
 
 
@@ -91,11 +108,13 @@ class PrintSettings:
     caption: str = CAPTION_NONE
     title: str = ""  # 各ページの上に入れる文字（空なら入れない）
     page_numbers: bool = True
-    margin_mm: float = 10.0
+    margin_mm: float = DEFAULT_MARGIN_MM  # 用紙の端からの余白（どの辺も）
     gap_mm: float = 4.0
     paper_mm: Tuple[float, float] = A4_MM  # 縦向きの幅・高さ
     enhance: str = "none"  # 文字をくっきりさせる加工（core.imaging.enhance の MODES）
     enhance_level: int = 3  # 加工の強さ 1〜5（3 がふつう）
+    # プリンターが物理的に印刷できない縁（ミリ。左・上・右・下。この用紙の向きで）。分からなければ 0
+    printer_edges_mm: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
     def page_size(self) -> Tuple[float, float]:
         w, h = self.paper_mm
@@ -125,6 +144,27 @@ class PageFrame:
         return len(self.slots)
 
 
+def margins(settings: PrintSettings) -> Tuple[float, float, float, float]:
+    """実際に使う余白（左・上・右・下）。プリンターの印刷できない縁が余白より広い辺だけ広げる。"""
+    margin = max(0.0, settings.margin_mm)
+    return tuple(max(margin, edge + EDGE_SAFETY_MM) if edge > 0 else margin  # type: ignore[return-value]
+                 for edge in settings.printer_edges_mm)
+
+
+def widened_sides(settings: PrintSettings) -> List[Tuple[str, float, float]]:
+    """余白を広げた辺の (辺の名前, 印刷できない縁, 使う余白)。"""
+    used = margins(settings)
+    return [(SIDE_NAMES[i], edge, used[i]) for i, edge in enumerate(settings.printer_edges_mm)
+            if used[i] > max(0.0, settings.margin_mm) + 1e-9]
+
+
+def inner_area(settings: PrintSettings) -> Rect:
+    """余白の内側（描くものはすべて、この中に収める）。"""
+    width, height = settings.page_size()
+    left, top, right, bottom = margins(settings)
+    return Rect(left, top, width - left - right, height - top - bottom)
+
+
 def _grid(arrangement: Arrangement, orientation: str) -> Tuple[int, int]:
     cols, rows = arrangement.grid or (1, 1)
     return (rows, cols) if orientation == LANDSCAPE else (cols, rows)
@@ -134,17 +174,19 @@ def page_frame(settings: PrintSettings) -> PageFrame:
     """設定から、1 ページの中の写真・文字の置き場所を決める。"""
     arrangement = ARRANGEMENT_BY_KEY.get(settings.arrangement, ARRANGEMENTS[0])
     width, height = settings.page_size()
-    margin = max(0.0, settings.margin_mm)
+    inner = inner_area(settings)
     gap = max(0.0, settings.gap_mm)
     frame = PageFrame((width, height))
-    top, bottom = margin, height - margin
+    if inner.w <= 10 or inner.h <= 10:
+        raise ValueError("余白が大きすぎて、写真を置く場所がありません")
+    top, bottom = inner.y, inner.bottom
     if settings.title.strip():
-        frame.title = Rect(margin, top, width - 2 * margin, TITLE_MM)
+        frame.title = Rect(inner.x, top, inner.w, TITLE_MM)
         top += TITLE_MM
     if settings.page_numbers:
-        frame.footer = Rect(margin, bottom - FOOTER_MM, width - 2 * margin, FOOTER_MM)
+        frame.footer = Rect(inner.x, bottom - FOOTER_MM, inner.w, FOOTER_MM)
         bottom -= FOOTER_MM
-    area = Rect(margin, top, width - 2 * margin, bottom - top)
+    area = Rect(inner.x, top, inner.w, bottom - top)
     if area.w <= 10 or area.h <= 10:
         raise ValueError("余白が大きすぎて、写真を置く場所がありません")
     caption_h = CAPTION_MM if settings.caption != CAPTION_NONE else 0.0
@@ -234,12 +276,21 @@ def decode_size(source: Tuple[int, int], dest_px: Tuple[int, int], dest_mm: Tupl
     return max(1, round(dw * factor)), max(1, round(dh * factor))
 
 
+def _inward(mm: float, dpi: float, low: bool) -> int:
+    """ミリを点にする。範囲の始まり（low）は切り上げ、終わりは切り捨て（範囲の外へ出さない）。"""
+    dots = mm / 25.4 * dpi
+    return math.ceil(dots - 1e-6) if low else math.floor(dots + 1e-6)
+
+
 def to_device(rect: Rect, dpi: Tuple[float, float], offset: Tuple[int, int] = (0, 0)) -> Tuple[int, int, int, int]:
-    """ミリの範囲を、プリンターの点 (x, y, 幅, 高さ) にする。offset は印刷できない縁の大きさ（点）。"""
-    x0 = round(rect.x / 25.4 * dpi[0]) - offset[0]
-    y0 = round(rect.y / 25.4 * dpi[1]) - offset[1]
-    x1 = round(rect.right / 25.4 * dpi[0]) - offset[0]
-    y1 = round(rect.bottom / 25.4 * dpi[1]) - offset[1]
+    """ミリの範囲を、プリンターの点 (x, y, 幅, 高さ) にする。offset は印刷できない縁の大きさ（点）。
+
+    丸めは内側へ寄せるので、点にした範囲が元のミリの範囲からはみ出すことはない。
+    """
+    x0 = _inward(rect.x, dpi[0], True) - offset[0]
+    y0 = _inward(rect.y, dpi[1], True) - offset[1]
+    x1 = _inward(rect.right, dpi[0], False) - offset[0]
+    y1 = _inward(rect.bottom, dpi[1], False) - offset[1]
     return x0, y0, max(1, x1 - x0), max(1, y1 - y0)
 
 

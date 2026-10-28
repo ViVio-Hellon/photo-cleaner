@@ -28,7 +28,7 @@ def pixel_at(page: rs.Raster, x: int, y: int):
 
 class LayoutTest(unittest.TestCase):
     def test_four_on_a4_portrait(self):
-        frame = lay.page_frame(lay.PrintSettings(arrangement="4", page_numbers=False))
+        frame = lay.page_frame(lay.PrintSettings(arrangement="4", page_numbers=False, margin_mm=10))
         self.assertEqual(frame.per_page, 4)
         first, last = frame.slots[0].photo, frame.slots[-1].photo
         self.assertAlmostEqual(first.x, 10)
@@ -46,7 +46,8 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(len({s.cell.x for s in landscape.slots}), 3)  # 横は 3 列 × 2 行
 
     def test_title_caption_footer(self):
-        frame = lay.page_frame(lay.PrintSettings(arrangement="1", title="記録", caption=lay.CAPTION_NAME))
+        frame = lay.page_frame(lay.PrintSettings(arrangement="1", title="記録", caption=lay.CAPTION_NAME,
+                                                   margin_mm=10))
         self.assertIsNotNone(frame.title)
         self.assertIsNotNone(frame.footer)
         slot = frame.slots[0]
@@ -199,7 +200,9 @@ class PageDrawingTest(unittest.TestCase):
                 self.assertEqual(drawn, 1)
                 (x, y, w, h), decoded = painter.images[0]
                 if expect_upscale:
-                    self.assertEqual(decoded, (w, h))  # 滑らかに：印刷の細かさまで拡大してからならす
+                    # 滑らかに：印刷の細かさまで拡大してからならす（縦横比を保つための 1 点の違いは許す）
+                    self.assertLessEqual(abs(decoded[0] - w), 1)
+                    self.assertLessEqual(abs(decoded[1] - h), 1)
                 else:
                     self.assertEqual(decoded, (40, 30))  # 元の細かさで加工し、拡大はプリンターに任せる
                 self.assertEqual(pixel_at(painter.raster(), x + w // 2, y + h // 2), (90, 90, 90))
