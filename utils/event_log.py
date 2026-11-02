@@ -1,17 +1,21 @@
 """出来事の記録を書く・読む（決まりごとは utils/event_rules.py）。
 
 【置き場所】
-設定の「ログの保存先」。ファイルは PC ごと・日ごとに分ける:
+設定の「ログの保存先」（出力パス）の中の photocleaner フォルダ（utils/log_names.py）。PC ごと・日ごとに分ける:
 
-    出来事_2026-10-16_LINE-PC1.jsonl   1 行が 1 件（JSON）
-    なぜなぜ_LINE-PC1.jsonl             書いてもらったなぜなぜ（1 行が 1 回の保存。上書きしない）
+    photocleaner_出来事_2026-10-16_LINE-PC1.jsonl   1 行が 1 件（JSON）
+    photocleaner_なぜなぜ_LINE-PC1.jsonl            書いてもらったなぜなぜ（1 行が 1 回の保存。上書きしない）
 
-共有フォルダを指しても、ほかの PC と同じファイルに書かない（名前に PC の名前が入る）。
-読むときはフォルダの中を全部読むので、どの PC で起きたことも 1 つの一覧に並ぶ。
+共有フォルダを指しても、ほかの PC・ほかのツールと同じファイルに書かない（名前にツールと PC の名前が入る）。
+読むときはフォルダの中の photocleaner_出来事_* を全部読むので、どの PC で起きたことも 1 つの一覧に並ぶ。
+
+【前の場所】 出力パスの直下・logs の直下の 出来事_*・なぜなぜ_*（前の名前）も読む。日報の前の形も同じ名前なので、
+1 件ずつ「どのツールの記録か（app）」か、無ければ版で見分け、自分のものだけを並べる。前の場所には書かない・消さない。
 
 【書けないとき】 utils/log_writer.py（裏のスレッドで書き、書けなければこの PC の中へ。5 分後にもう一度）。
 
-【古いもの】 保存日数（ただし 180 日より短くはしない）より前の、自分の PC の分だけ消す。ほかの PC のファイルには触らない。
+【古いもの】 保存日数（ただし 180 日より短くはしない）より前の、自分の PC の分（いまの名前）だけ消す。
+ほかの PC・ほかのツールのファイルと、前の名前のファイル（日報の記録が入っているかもしれない）には触らない。
 """
 
 from __future__ import annotations
@@ -23,7 +27,6 @@ import json
 import logging
 import os
 import platform
-import re
 import threading
 import time
 import traceback
@@ -32,18 +35,17 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from utils import event_rules as rule
+from utils import log_names as names
 from utils import log_writer
 
-EVENT_PREFIX = "出来事_"
-NOTE_PREFIX = "なぜなぜ_"
-EXPORT_DIR = "書き出し"
+EXPORT_DIR = names.EXPORT_DIR
 MIN_KEEP_DAYS = 180  # 出来事は半年は残す（同じエラーがまた起きたかを見られる長さ）
 REPEAT_SECONDS = 60  # 同じ警告を続けて残さない間（秒）
 READ_LIMIT = 50_000  # 一覧を作るときに読む最大の件数（古いほうから捨てる）
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 
-_state: Dict[str, Any] = {"dir": None, "local": None, "keep_days": MIN_KEEP_DAYS, "version": ""}
+_state: Dict[str, Any] = {"dir": None, "local": None, "legacy": [], "keep_days": MIN_KEEP_DAYS, "version": ""}
 
 # 画面の名前（実行の種類・スレッドの名前から決める）
 SCREEN_CLEAN = "重複削除・GPS/EXIF削除"
@@ -55,6 +57,7 @@ SCREEN_AUDIO = "音声の加工"
 _RUN_SCREENS = {"analyze": SCREEN_CLEAN, "process": SCREEN_CLEAN, "convert": SCREEN_CONVERT,
                 "convert-collect": SCREEN_CONVERT, "print": SCREEN_PRINT, "print-add": SCREEN_PRINT,
                 "audio": SCREEN_AUDIO, "audio-collect": SCREEN_AUDIO, "audio-preview": SCREEN_AUDIO}
+OUR_SCREENS = {SCREEN_CLEAN, SCREEN_CONVERT, SCREEN_PRINT, SCREEN_FINDER, SCREEN_HOME, SCREEN_AUDIO}
 _THREAD_SCREENS = (("audio", SCREEN_AUDIO), ("finder", SCREEN_FINDER), ("print", SCREEN_PRINT), ("enhance", SCREEN_PRINT),
                    ("printers", SCREEN_PRINT), ("convert", SCREEN_CONVERT), ("collect", SCREEN_CONVERT),
                    ("analyze", SCREEN_CLEAN), ("process", SCREEN_CLEAN), ("preview", SCREEN_CLEAN))
@@ -78,16 +81,21 @@ def terminal_tag() -> str:
     return rule.safe_name(terminal_name())
 
 
-def configure(folder: Path, local: Path, keep_days: int = 0, version: str = "") -> None:
-    """書く先（設定の保存先）と、書けないときの逃げ先（この PC の中）を決める。"""
+def configure(folder: Path, local: Path, keep_days: int = 0, version: str = "",
+              legacy: Optional[List[Path]] = None) -> None:
+    """書く先（このツールのフォルダ）と、書けないときの逃げ先（この PC の中）を決める。
+
+    legacy は前の場所（出力パスの直下など）。読むだけで、書かない・消さない。
+    """
     _state.update(dir=Path(folder), local=Path(local), version=version,
+                  legacy=[Path(d) for d in (legacy or [])],
                   keep_days=0 if keep_days <= 0 else max(MIN_KEEP_DAYS, keep_days))
 
 
 def disable() -> None:
     """記録をやめる（ログを閉じるとき・テストの後片付け）。"""
     log_writer.flush(5.0)
-    _state.update(dir=None, local=None)
+    _state.update(dir=None, local=None, legacy=[])
     root = logging.getLogger()
     if _handler is not None and _handler in root.handlers:
         root.removeHandler(_handler)
@@ -111,13 +119,34 @@ def read_dirs() -> List[Path]:
     return out
 
 
+def legacy_dirs() -> List[Path]:
+    """前の場所（読むだけ）。いまのフォルダと同じものは除く。"""
+    current = read_dirs()
+    out: List[Path] = []
+    for d in _state["legacy"]:
+        if d not in current and d not in out:
+            out.append(d)
+    return out
+
+
+def is_own_legacy_record(item: Dict[str, Any]) -> bool:
+    """前の名前のファイルにあった記録が、このツールのものか（日報の前の形と同じ名前のため）。"""
+    app = str(item.get("app") or "")
+    if app:
+        return app == names.TOOL_ID
+    version = str(item.get("version") or "")
+    if version:
+        return version in names.LEGACY_VERSIONS
+    return str(item.get("screen") or "") in OUR_SCREENS
+
+
 def status() -> Dict[str, Any]:
     """いまどこへ書いているか。書けていないなら、そう言う。"""
     want = _state["dir"]
     written = log_writer.status()
     return {"dir": str(want or ""), "local_dir": str(_state["local"] or ""),
             "writing_to": written["fallback_dir"] or str(want or ""), "fallback": written["reason"],
-            "keep_days": _state["keep_days"], "terminal": terminal_name()}
+            "keep_days": _state["keep_days"], "terminal": terminal_name(), "terminal_tag": terminal_tag()}
 
 
 # ---------------------------------------------------------------- そのときの状態
@@ -135,7 +164,8 @@ def context() -> Dict[str, str]:
 
 
 def _base(**fields: Any) -> Dict[str, Any]:
-    base: Dict[str, Any] = {"terminal": terminal_name(), "user": user_name(), "version": _state["version"]}
+    base: Dict[str, Any] = {"app": names.TOOL_ID, "terminal": terminal_name(), "user": user_name(),
+                            "version": _state["version"]}
     for key, value in context().items():
         if value:
             base[key] = value
@@ -151,7 +181,7 @@ def record(item: Dict[str, Any]) -> Dict[str, Any]:
         return item
     at = rule.parse_at(item.get("at", "")) or datetime.now()
     tag = rule.safe_name(item.get("terminal") or terminal_name())
-    _put(f"{EVENT_PREFIX}{at:%Y-%m-%d}_{tag}.jsonl", item)
+    _put(names.event_file(at.date(), tag), item)
     return item
 
 
@@ -188,8 +218,9 @@ def describe_exception(exc: BaseException) -> Dict[str, str]:
 def save_analysis(event_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
     """なぜなぜを残す。上書きせず足していく（読むときは新しいものが勝つ）。"""
     item = rule.clean_analysis(body)
-    item.update({"id": event_id, "at": datetime.now().isoformat(timespec="seconds"), "terminal": terminal_name()})
-    _put(f"{NOTE_PREFIX}{terminal_tag()}.jsonl", item)
+    item.update({"id": event_id, "at": datetime.now().isoformat(timespec="seconds"), "terminal": terminal_name(),
+                 "app": names.TOOL_ID})
+    _put(names.note_file(terminal_tag()), item)
     log_writer.flush()
     return item
 
@@ -272,20 +303,24 @@ def install() -> None:
 
 
 def purge(today: Optional[date] = None, keep_days: Optional[int] = None) -> int:
-    """保存日数より前の、自分の PC の分を消す。消した数を返す。"""
+    """保存日数より前の、自分の PC の分（いまの名前）を消す。消した数を返す。
+
+    前の名前の 出来事_* は消さない（日報の前の形と同じ名前で、ほかのツールの記録が入っているかもしれない）。
+    """
     keep = _state["keep_days"] if keep_days is None else keep_days
     if keep <= 0:
         return 0
     limit = (today or date.today()) - timedelta(days=keep)
     removed = 0
+    tag = terminal_tag()
     for folder in read_dirs():
         try:
-            files = list(folder.glob(f"{EVENT_PREFIX}*_{terminal_tag()}.jsonl"))
+            files = list(folder.glob(names.EVENT_GLOB))
         except OSError:
             continue
         for path in files:
-            day = _file_date(path)
-            if day is not None and day < limit:
+            day = names.event_file_day(path.name)
+            if day is not None and path.name == names.event_file(day, tag) and day < limit:
                 try:
                     path.unlink()
                     removed += 1
@@ -296,26 +331,18 @@ def purge(today: Optional[date] = None, keep_days: Optional[int] = None) -> int:
 
 # ---------------------------------------------------------------- 読む
 
-def _file_date(path: Path) -> Optional[date]:
-    m = re.match(rf"{EVENT_PREFIX}(\d{{4}}-\d{{2}}-\d{{2}})_", path.name)
-    if not m:
-        return None
-    try:
-        return date.fromisoformat(m.group(1))
-    except ValueError:
-        return None
-
-
-def files_between(start: date, end: date) -> List[Path]:
-    out: List[Path] = []
+def _event_files(start: date, end: date) -> List[Tuple[Path, bool]]:
+    """期間の出来事のファイルと、前の名前か。いまのフォルダはいまの名前、前の場所は前の名前を探す（直下だけ）。"""
+    out: List[Tuple[Path, bool]] = []
     seen = set()
-    for folder in read_dirs():
+    places = [(d, False) for d in read_dirs()] + [(d, True) for d in legacy_dirs()]
+    for folder, legacy in places:
         try:
-            found = sorted(folder.glob(f"{EVENT_PREFIX}*.jsonl"))
+            found = sorted(folder.glob((names.LEGACY_EVENT_PREFIX + "*.jsonl") if legacy else names.EVENT_GLOB))
         except OSError:
             continue
         for path in found:
-            day = _file_date(path)
+            day = names.event_file_day(path.name, legacy)
             if day is None or day < start or day > end:
                 continue
             try:
@@ -324,8 +351,12 @@ def files_between(start: date, end: date) -> List[Path]:
                 key = str(path)
             if key not in seen:
                 seen.add(key)
-                out.append(path)
+                out.append((path, legacy))
     return out
+
+
+def files_between(start: date, end: date) -> List[Path]:
+    return [path for path, _ in _event_files(start, end)]
 
 
 def _read_lines(paths: Iterable[Path]) -> List[dict]:
@@ -353,7 +384,10 @@ def load(start: date, end: date) -> List[dict]:
     flush(1.0)
     seen = set()
     out = []
-    for item in _read_lines(files_between(start, end)):
+    files = _event_files(start, end)
+    items = _read_lines([p for p, legacy in files if not legacy])
+    items += [r for r in _read_lines([p for p, legacy in files if legacy]) if is_own_legacy_record(r)]
+    for item in items[-READ_LIMIT:]:
         key = str(item.get("id", ""))
         if key and key in seen:
             continue
@@ -383,13 +417,17 @@ def analyses() -> Dict[str, dict]:
     """書いてもらったなぜなぜ。番号ごとに新しいもの（全 PC）。"""
     flush(1.0)
     paths: List[Path] = []
-    for folder in read_dirs():
+    places = [(d, names.NOTE_GLOB) for d in read_dirs()] + [(d, names.LEGACY_NOTE_PREFIX + "*.jsonl")
+                                                            for d in legacy_dirs()]
+    for folder, pattern in places:
         try:
-            paths.extend(sorted(folder.glob(f"{NOTE_PREFIX}*.jsonl")))
+            paths.extend(sorted(folder.glob(pattern)))
         except OSError:
             continue
     latest: Dict[str, dict] = {}
     for item in _read_lines(paths):
+        if str(item.get("app") or names.TOOL_ID) != names.TOOL_ID:
+            continue  # ほかのツールのなぜなぜ
         key = str(item.get("id", ""))
         if key and (key not in latest or str(item.get("at", "")) >= str(latest[key].get("at", ""))):
             latest[key] = item
@@ -416,7 +454,7 @@ def export_csv(records: List[dict], notes: Dict[str, dict], *, now: Optional[dat
     writer.writerow(rule.CSV_HEADER)
     for rec in records:
         writer.writerow(rule.csv_row(rec, notes.get(str(rec.get("id", "")))))
-    name = f"エラーの記録_{now:%Y%m%d_%H%M%S}_{terminal_tag()}.csv"
+    name = names.report_file(names.REPORT_EVENTS, now, terminal_tag())
     for folder in read_dirs():
         path = folder / EXPORT_DIR / name
         try:

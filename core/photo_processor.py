@@ -30,6 +30,7 @@ from core.diagnostics import (W_EXTENSION_MISMATCH, W_METADATA_PARTIAL, record_f
                               write_why_sheet)
 from core.models import ERROR, WARNING, FileIssue, PhotoFile
 from core.photo_scanner import PhotoScanner
+from utils import log_names
 from utils.logging_utils import note_activity, run_context, terminal_tag
 from utils.file_utils import (Cancelled, ProgressCallback, check_cancel,
                               ensure_unchanged, safe_move, sha256_file, unique_path, write_new_file)
@@ -384,8 +385,8 @@ def _info_event(info: MetadataInfo) -> dict:
 def write_report(result: ProcessResult, report_dir: Path, now: Optional[datetime] = None) -> Path:
     """処理内容を CSV（Excel で開ける UTF-8 BOM 付き）で保存する。"""
     report_dir.mkdir(parents=True, exist_ok=True)
-    stamp = (now or datetime.now()).strftime("%Y%m%d_%H%M%S")
-    path = unique_path(report_dir / f"処理結果_{stamp}_{terminal_tag()}.csv")
+    path = unique_path(report_dir / log_names.report_file(log_names.REPORT_PROCESS, now or datetime.now(),
+                                                          terminal_tag()))
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["実行ID", "処理", "結果", "エラーコード", "元ファイル", "移動先・保存先", "SHA-256", "詳細"])

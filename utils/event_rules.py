@@ -59,7 +59,7 @@ MESSAGE_MAX = 500
 TRACE_MAX = 8000
 
 # 記録の欄。この順で CSV にも出す（人が読む順）
-FIELDS = ("id", "at", "kind", "terminal", "user", "screen", "label", "message", "code", "title", "stage",
+FIELDS = ("id", "at", "kind", "app", "terminal", "user", "screen", "label", "message", "code", "title", "stage",
           "path", "cause", "where", "run_id", "whys", "remedy", "logger", "version", "trace", "count")
 
 

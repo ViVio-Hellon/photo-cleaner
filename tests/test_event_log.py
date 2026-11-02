@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from core import diagnostics as dg
-from utils import event_log, event_rules as rule, log_writer
+from utils import event_log, event_rules as rule, log_names as names, log_writer
 from utils import logging_utils as lu
 
 
@@ -73,6 +73,7 @@ class EventLogTest(unittest.TestCase):
         lu.setup_logging(self.shared, local_dir=self.local, version="9.9")
         self.logger = logging.getLogger("photo_cleaner.test")
         self.tag = lu.terminal_tag()
+        self.out = self.shared / names.TOOL_ID  # 出力パスの中の、このツールのフォルダ
 
     def tearDown(self):
         lu.shutdown_logging()
@@ -82,7 +83,7 @@ class EventLogTest(unittest.TestCase):
     def events(self, folder=None):
         log_writer.flush()
         out = []
-        for path in sorted((folder or self.shared).glob("出来事_*.jsonl")):
+        for path in sorted((folder or self.out).glob(names.EVENT_GLOB)):
             out += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         return out
 
@@ -92,19 +93,24 @@ class EventLogTest(unittest.TestCase):
         self.assertTrue(rule.is_id(issue.event_id))
         self.assertIn(issue.event_id, issue.number_text)
         log_writer.flush()
-        files = [p.name for p in self.shared.glob("出来事_*.jsonl")]
-        self.assertEqual(files, [f"出来事_{date.today():%Y-%m-%d}_{self.tag}.jsonl"])
+        files = [p.name for p in self.out.glob(names.EVENT_GLOB)]
+        self.assertEqual(files, [f"photocleaner_出来事_{date.today():%Y-%m-%d}_{self.tag}.jsonl"])
+        # 出力パスの直下には置かない（このツールのフォルダだけ）
+        self.assertEqual([p.name for p in self.shared.iterdir()], [names.TOOL_ID])
+        self.assertTrue(all(p.name.startswith("photocleaner_") for p in self.out.iterdir() if p.is_file()))
         rec = next(r for r in self.events() if r["id"] == issue.event_id)
         self.assertEqual((rec["kind"], rec["code"], rec["stage"], rec["path"]),
                          (rule.KIND_ERROR, "E104", "重複の退避", "E:/写真/a.jpg"))
         self.assertEqual(rec["run_id"], run_id)
         self.assertEqual(rec["screen"], event_log.SCREEN_CLEAN)
         self.assertEqual(rec["version"], "9.9")
+        self.assertEqual(rec["app"], names.TOOL_ID)
         self.assertTrue(rec["whys"])
         self.assertTrue(rec["remedy"])
         # ふつうのログにも同じ番号が出る（二重に出来事にはしない）
         self.assertEqual(sum(1 for r in self.events() if r.get("code") == "E104"), 1)
-        text = next(self.shared.glob(f"photo_cleaner_*_{self.tag}.log")).read_text(encoding="utf-8")
+        text = (self.out / f"photocleaner_{self.tag}_{date.today():%Y%m%d}.log").read_text(encoding="utf-8")
+        self.assertTrue((self.out / f"photocleaner_記録_{self.tag}_{date.today():%Y%m%d}.jsonl").exists())
         self.assertIn(issue.event_id, text)
 
     def test_unexpected_error_points_at_our_code(self):
@@ -168,7 +174,7 @@ class EventLogTest(unittest.TestCase):
         with mock.patch.object(log_writer, "_write", side_effect=_fail_on("とどかない")):
             issue = dg.record_failure(self.logger, "x.jpg", "読み込み", OSError(errno.EIO, "io"))
             log_writer.flush()
-        self.assertTrue(list(self.local.glob("出来事_*.jsonl")))
+        self.assertTrue(list(self.local.glob(names.EVENT_GLOB)))
         self.assertTrue(event_log.status()["fallback"])
         records = event_log.load(date.today(), date.today())
         self.assertIn(issue.event_id, [r["id"] for r in records])
@@ -184,15 +190,14 @@ class EventLogTest(unittest.TestCase):
         notes = event_log.analyses()
         self.assertEqual(notes[issue.event_id]["status"], rule.STATUS_DONE)
         self.assertEqual(notes[issue.event_id]["whys"][1], "カードリーダーが古い")
-        lines = (self.shared / f"なぜなぜ_{self.tag}.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = (self.out / f"photocleaner_なぜなぜ_{self.tag}.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 2)  # 上書きせず足していく
         self.assertEqual(event_log.open_errors(), 0)
 
     def test_other_pcs_are_listed_and_exported(self):
         other = rule.make(rule.KIND_ERROR, at=datetime.now(), terminal="LINE-PC2", message="別の PC のエラー",
                           code="E401")
-        self.shared.mkdir(parents=True, exist_ok=True)
-        (self.shared / f"出来事_{date.today():%Y-%m-%d}_LINE-PC2.jsonl").write_text(
+        (self.out / names.event_file(date.today(), "LINE-PC2")).write_text(
             json.dumps(other, ensure_ascii=False) + "\n{書きかけで切れた行\n", encoding="utf-8")
         mine = dg.record_failure(self.logger, "a.jpg", "読み込み", OSError(errno.EIO, "io"))
         records = event_log.load(date.today(), date.today())
@@ -200,7 +205,8 @@ class EventLogTest(unittest.TestCase):
         shown = rule.select(records)
         self.assertEqual({r["id"] for r in shown}, {other["id"], mine.event_id})
         path = event_log.export_csv(shown, {mine.event_id: {"whys": ["なぜ"], "status": rule.STATUS_DONE}})
-        self.assertEqual(path.parent, self.shared / event_log.EXPORT_DIR)
+        self.assertEqual(path.parent, self.out / event_log.EXPORT_DIR)
+        self.assertRegex(path.name, rf"^photocleaner_エラーの記録_\d{{8}}_\d{{6}}_{self.tag}\.csv$")
         with open(path, encoding="utf-8-sig") as f:
             rows = list(csv.reader(f))
         self.assertEqual(tuple(rows[0]), rule.CSV_HEADER)
@@ -210,29 +216,95 @@ class EventLogTest(unittest.TestCase):
         self.assertEqual(mine_row[rows[0].index("なぜ1")], "なぜ")
 
     def test_purge_and_cleanup_touch_only_this_pc(self):
-        self.shared.mkdir(parents=True, exist_ok=True)
         old = date.today() - timedelta(days=400)
+        day = date(2020, 1, 1)
+        at = datetime(2020, 1, 1)
+        local_out = self.local / names.TOOL_ID
+        (self.shared / "nippou").mkdir(parents=True)
         files = {
-            "mine_event": self.shared / f"出来事_{old:%Y-%m-%d}_{self.tag}.jsonl",
-            "other_event": self.shared / f"出来事_{old:%Y-%m-%d}_LINE-PC2.jsonl",
-            "mine_log": self.shared / f"photo_cleaner_20200101_{self.tag}.log",
-            "other_log": self.shared / "photo_cleaner_20200101_LINE-PC2.log",
-            "mine_report": self.shared / f"処理結果_20200101_000000_{self.tag}.csv",
-            "other_report": self.shared / "処理結果_20200101_000000_LINE-PC2.csv",
+            # いまの場所・いまの名前
+            "mine_event": self.out / names.event_file(old, self.tag),
+            "other_event": self.out / names.event_file(old, "LINE-PC2"),
+            "mine_log": self.out / names.log_file(day, self.tag),
+            "mine_record": self.out / names.record_file(day, self.tag),
+            "mine_local_log": local_out / names.log_file(day, self.tag),
+            "other_log": self.out / names.log_file(day, "LINE-PC2"),
+            "similar_pc_log": self.out / names.log_file(day, self.tag + "_A"),  # 似た名前のほかの PC
+            "mine_report": self.out / names.report_file(names.REPORT_PROCESS, at, self.tag),
+            "mine_report_2": self.out / names.report_file(names.REPORT_AUDIO, at, self.tag).replace(".csv", "_1.csv"),
+            "other_report": self.out / names.report_file(names.REPORT_PROCESS, at, "LINE-PC2"),
+            # 前の場所・前の名前（自分の、この PC のものだけ片付ける。出来事_* は日報と同じ名前なので消さない）
+            "legacy_mine_log": self.shared / f"photo_cleaner_20200101_{self.tag}.log",
+            "legacy_mine_report": self.shared / f"処理結果_20200101_000000_{self.tag}.csv",
+            "legacy_other_log": self.shared / "photo_cleaner_20200101_LINE-PC2.log",
+            "legacy_event": self.shared / f"出来事_{old:%Y-%m-%d}_{self.tag}.jsonl",
+            "legacy_note": self.shared / f"なぜなぜ_{self.tag}.jsonl",
+            "legacy_unknown_pc_shared": self.shared / "photo_cleaner_20200101.log",  # どの PC か分からない
+            "legacy_unknown_pc_local": self.local / "photo_cleaner_20200101.log",  # この PC の中なら自分のもの
+            # ほかのツール（読まない・消さない）
+            "nippou": self.shared / "nippou" / f"nippou_出来事_{old:%Y-%m-%d}_{self.tag}.jsonl",
+            "nippou_root": self.shared / f"nippou_{self.tag}_20200101.log",
         }
+        files = {k: Path(str(p)) for k, p in files.items()}
         past = time.time() - 400 * 86400
         for path in files.values():
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}\n")
             os.utime(path, (past, past))
         self.assertEqual(event_log.purge(), 1)
-        self.assertEqual(lu.cleanup_old_logs(self.shared, 90), 2)
-        self.assertEqual({k for k, p in files.items() if p.exists()}, {"other_event", "other_log", "other_report"})
+        removed = lu.cleanup_old_logs(self.out, 90, extra_dirs=[local_out],
+                                      legacy_dirs=[(self.shared, False), (self.local, True)])
+        self.assertEqual(removed, 8)
+        self.assertEqual({k for k, p in files.items() if p.exists()},
+                         {"other_event", "other_log", "similar_pc_log", "other_report", "legacy_other_log",
+                          "legacy_event", "legacy_note", "legacy_unknown_pc_shared", "nippou", "nippou_root"})
         # 出来事は保存日数が短くても 180 日は残す
-        event_log.configure(self.shared, self.local, 30)
-        recent = self.shared / f"出来事_{date.today() - timedelta(days=100):%Y-%m-%d}_{self.tag}.jsonl"
+        event_log.configure(self.out, self.local, 30)
+        recent = self.out / names.event_file(date.today() - timedelta(days=100), self.tag)
         recent.write_text("{}\n")
         self.assertEqual(event_log.purge(), 0)
         self.assertTrue(recent.exists())
+
+    def test_legacy_logs_are_read_but_not_written_or_removed(self):
+        """前の場所・前の名前の自分の記録も一覧に出す。日報の記録は出さない。前の場所には書かない・消さない。"""
+        today = date.today()
+        mine = rule.make(rule.KIND_ERROR, at=datetime.now(), terminal="LINE-PC3", message="前の形の自分のエラー",
+                         version="0.1.0", screen=event_log.SCREEN_PRINT)
+        mine_no_version = rule.make(rule.KIND_ERROR, at=datetime.now(), terminal="LINE-PC3",
+                                    message="版の無い自分のエラー", screen=event_log.SCREEN_AUDIO)
+        nippou = rule.make(rule.KIND_ERROR, at=datetime.now(), terminal="LINE-PC3", message="日報のエラー",
+                           version="4.41.0", screen="メニュー")
+        nippou_no_version = rule.make(rule.KIND_ERROR, at=datetime.now(), terminal="LINE-PC3",
+                                      message="版も画面も無い記録")
+        for item in (mine, mine_no_version, nippou, nippou_no_version):
+            item["app"] = ""
+        legacy_event = self.shared / f"出来事_{today:%Y-%m-%d}_LINE-PC3.jsonl"
+        legacy_local = self.local / f"出来事_{today:%Y-%m-%d}_{self.tag}.jsonl"
+        legacy_note = self.shared / "なぜなぜ_LINE-PC3.jsonl"
+        legacy_event.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n"
+                                        for r in (mine, mine_no_version, nippou, nippou_no_version)), encoding="utf-8")
+        local_mine = rule.make(rule.KIND_WARN, at=datetime.now(), terminal="X", message="この PC の前の警告",
+                               version="0.1.0")
+        legacy_local.write_text(json.dumps(local_mine, ensure_ascii=False) + "\n", encoding="utf-8")
+        legacy_note.write_text(json.dumps({"id": mine["id"], "at": "2026-10-01T00:00:00", "whys": ["前のなぜ"],
+                                           "status": rule.STATUS_DONE}, ensure_ascii=False) + "\n" +
+                               json.dumps({"id": nippou["id"], "at": "2026-10-01T00:00:00", "app": "nippou",
+                                           "whys": ["日報のなぜ"]}, ensure_ascii=False) + "\n", encoding="utf-8")
+        before = {p: p.read_bytes() for p in (legacy_event, legacy_local, legacy_note)}
+        new = dg.record_failure(self.logger, "a.jpg", "読み込み", OSError(errno.EIO, "io"))
+        messages = {r["message"] for r in event_log.load(today, today)}
+        self.assertTrue({"前の形の自分のエラー", "版の無い自分のエラー", "この PC の前の警告"} <= messages)
+        self.assertFalse({"日報のエラー", "版も画面も無い記録"} & messages)
+        self.assertIn(new.event_id, {r["id"] for r in event_log.load(today, today)})
+        notes = event_log.analyses()
+        self.assertEqual(notes[mine["id"]]["whys"], ["前のなぜ"])
+        self.assertNotIn(nippou["id"], notes)
+        event_log.purge(today + timedelta(days=1000))
+        lu.cleanup_old_logs(self.out, 1, legacy_dirs=[(self.shared, False), (self.local, True)])
+        log_writer.flush()
+        self.assertEqual({p: p.read_bytes() for p in before}, before)  # 前の場所のファイルは変えない・消さない
+        self.assertEqual(sorted(p.name for p in self.shared.iterdir()),
+                         sorted([names.TOOL_ID, legacy_event.name, legacy_note.name]))  # 直下に新しく書かない
 
     def test_logging_does_not_wait_for_a_slow_folder(self):
         def slow(path, text):

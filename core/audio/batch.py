@@ -22,6 +22,7 @@ from core.diagnostics import (S_APPLEDOUBLE, S_PARTIAL, S_UNSUPPORTED, W_NOT_AUD
 from core.models import ERROR, SKIPPED, WARNING, FileIssue
 from core.photo_scanner import natural_key
 from utils.file_utils import Cancelled, check_cancel, unique_path
+from utils import log_names
 from utils.logging_utils import note_activity, terminal_tag
 
 logger = logging.getLogger(__name__)
@@ -248,7 +249,7 @@ def process_many(items: List[AudioItem], effects: fx.Effects, output_dir: Option
 def write_report(result: BatchResult, folder: Path, effects: fx.Effects, run_id: str = "") -> Path:
     """結果を CSV（Excel で開ける UTF-8 BOM 付き）で保存する。"""
     folder.mkdir(parents=True, exist_ok=True)
-    path = unique_path(folder / f"音声加工結果_{datetime.now():%Y%m%d_%H%M%S}_{terminal_tag()}.csv")
+    path = unique_path(folder / log_names.report_file(log_names.REPORT_AUDIO, datetime.now(), terminal_tag()))
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["実行ID", "結果", "エラーコード", "元ファイル", "保存したファイル", "加工", "長さ（秒）",

@@ -23,6 +23,7 @@ from core.imaging import converter, geometry
 from core.models import ERROR, SKIPPED, WARNING, FileIssue
 from core.photo_scanner import natural_key
 from utils.file_utils import Cancelled, check_cancel, unique_path
+from utils import log_names
 from utils.logging_utils import note_activity, terminal_tag
 
 logger = logging.getLogger(__name__)
@@ -250,7 +251,7 @@ def convert_many(items: List[ImageItem], target: str, quality: int = 90, size_ru
 def write_convert_report(result: BatchResult, folder: Path, run_id: str = "") -> Path:
     """変換の結果を CSV（Excel で開ける UTF-8 BOM 付き）で保存する。"""
     folder.mkdir(parents=True, exist_ok=True)
-    path = unique_path(folder / f"変換結果_{datetime.now():%Y%m%d_%H%M%S}_{terminal_tag()}.csv")
+    path = unique_path(folder / log_names.report_file(log_names.REPORT_CONVERT, datetime.now(), terminal_tag()))
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["実行ID", "結果", "エラーコード", "元ファイル", "変換後", "幅", "高さ", "バイト数", "詳細"])

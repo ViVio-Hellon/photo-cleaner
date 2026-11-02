@@ -92,13 +92,13 @@ class LoggingTest(unittest.TestCase):
 
     def read_jsonl(self, folder: Path):
         lu.flush_logs()
-        files = list(folder.glob("photo_cleaner_*.jsonl"))
+        files = list(folder.glob("photocleaner_記録_*.jsonl"))
         self.assertEqual(len(files), 1)
         return [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
 
     def test_logs_go_to_configured_folder_with_run_id(self):
         folder = self.setup(self.dir)
-        self.assertEqual(folder, self.dir)
+        self.assertEqual(folder, self.dir / "photocleaner")  # 出力パスの中に、ツールのフォルダを作る
         logger = logging.getLogger("photo_cleaner.test")
         with lu.run_context("process") as run_id:
             dg.record_failure(logger, "C:/a.jpg", "重複の退避", OSError(errno.ENOSPC, "full"),
@@ -110,7 +110,7 @@ class LoggingTest(unittest.TestCase):
         self.assertEqual(failed[0]["code"], "E104")
         self.assertEqual(failed[0]["context"], {"size": 123})
         self.assertTrue(failed[0]["whys"])
-        text = next(folder.glob(f"photo_cleaner_*_{lu.terminal_tag()}.log")).read_text(encoding="utf-8")
+        text = next(folder.glob(f"photocleaner_{lu.terminal_tag()}_*.log")).read_text(encoding="utf-8")
         self.assertIn(f"[{run_id}]", text)
         self.assertIn("[E104]", text)
         self.assertIn("なぜ:", text)
@@ -121,14 +121,17 @@ class LoggingTest(unittest.TestCase):
         self.setup(other)
         logging.getLogger("photo_cleaner.test").info("切り替え後")
         lu.flush_logs()
-        self.assertIn("切り替え後", next(other.glob("photo_cleaner_*.log")).read_text(encoding="utf-8"))
-        self.assertEqual(lu.current_log_dir(), other)
+        tool = other / "photocleaner"
+        self.assertIn("切り替え後", next(tool.glob("photocleaner_*.log")).read_text(encoding="utf-8"))
+        self.assertEqual(lu.current_log_dir(), tool)
+        # すでにツールのフォルダを指しているなら、二重にしない
+        self.assertEqual(self.setup(tool), tool)
 
     def test_unwritable_folder_falls_back(self):
         blocker = Path(self.tmp.name) / "file"
         blocker.write_text("x")
         folder = self.setup(blocker / "logs")  # ファイルの下にはフォルダを作れない
-        self.assertEqual(folder, self.local)  # この PC の中のフォルダ（逃げ先）に書く
+        self.assertEqual(folder, self.local / "photocleaner")  # この PC の中の logs\photocleaner に同じ形で書く
 
     def test_resolve_log_dir(self):
         app = Path(self.tmp.name)
@@ -139,18 +142,20 @@ class LoggingTest(unittest.TestCase):
         self.assertEqual(lu.resolve_log_dir(str(app / "abs"), Path("/elsewhere")), app / "abs")
 
     def test_old_logs_are_cleaned(self):
-        self.dir.mkdir(parents=True)
-        old = self.dir / "photo_cleaner_20200101.log"
-        keep = self.dir / "photo_cleaner_20991231.log"
-        mine = self.dir / "メモ.txt"
-        report = self.dir / "変換結果_20200101_000000.csv"
+        tool = self.dir / "photocleaner"
+        tool.mkdir(parents=True)
+        tag = lu.terminal_tag()
+        old = tool / f"photocleaner_{tag}_20200101.log"
+        keep = tool / f"photocleaner_{tag}_20991231.log"
+        mine = tool / "メモ.txt"
+        report = tool / f"photocleaner_変換結果_20200101_000000_{tag}.csv"
         for p in (old, keep, mine, report):
             p.write_text("x")
         past = time.time() - 100 * 86400
         os.utime(old, (past, past))
         os.utime(mine, (past, past))
         os.utime(report, (past, past))
-        self.assertEqual(lu.cleanup_old_logs(self.dir, 90), 2)
+        self.assertEqual(lu.cleanup_old_logs(tool, 90), 2)
         self.assertFalse(report.exists())
         self.assertFalse(old.exists())
         self.assertTrue(keep.exists())
@@ -165,7 +170,8 @@ class LoggingTest(unittest.TestCase):
         self.assertIn("正常に終了しませんでした", message)
         self.assertIn("IMG_0001.HEIC", message)
         self.assertRegex(message, r"番号：E\d{4}-\d{4}-[0-9A-Z]{3}")
-        self.assertTrue((self.local / f"running_{lu.terminal_tag()}.json").exists())  # 印はこの PC の中
+        self.assertTrue((self.local / "photocleaner" / f"photocleaner_起動中_{lu.terminal_tag()}.json").exists())
+        self.assertTrue((self.local / "photocleaner" / f"photocleaner_異常終了_{lu.terminal_tag()}.log").exists())
         lu.mark_clean_exit()
         self.assertIsNone(lu.check_previous_run())
 

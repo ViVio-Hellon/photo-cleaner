@@ -109,7 +109,8 @@ CATALOG: Dict[str, Tuple[str, List[str], str]] = {
              "他のアプリを閉じてから、もう一度処理してください。"),
     "E999": ("予期しないエラー",
              ["プログラムの不具合の可能性が高い"],
-             "ログフォルダの photo_cleaner_日付.log と .jsonl を添えて報告してください。"),
+             "ログフォルダ（photocleaner）の photocleaner_PC名_日付.log と photocleaner_記録_PC名_日付.jsonl を"
+             "添えて報告してください。"),
 }
 
 _WIN_ACCESS_DENIED = 5
@@ -309,12 +310,12 @@ def write_why_sheet(issues: List[FileIssue], folder: Path, run_id: str = "") -> 
 
     なぜ1〜5 には分かっている範囲の原因を入れ、残りと「真の原因」「再発防止策」は人が記入する。
     """
+    from utils import log_names
     from utils.file_utils import unique_path
     from utils.logging_utils import terminal_tag
 
     folder.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = unique_path(folder / f"なぜなぜ分析_{stamp}_{terminal_tag()}.csv")
+    path = unique_path(folder / log_names.report_file(log_names.REPORT_WHY, datetime.now(), terminal_tag()))
     errors = [i for i in issues if i.level == ERROR]
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)

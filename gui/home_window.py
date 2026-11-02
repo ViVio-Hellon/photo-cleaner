@@ -29,7 +29,7 @@ from gui.win_dnd import FileDropTarget
 from utils import event_log
 from utils.file_utils import describe_error, open_in_explorer
 from utils.logging_utils import (current_log_dir, local_log_dir, mark_forced_exit, note_activity, resolve_log_dir,
-                                 setup_logging)
+                                 setup_logging, tool_log_dir)
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +309,7 @@ class HomeWindow:
                                      settings.log_keep_days, local_log_dir(config.app_dir()), config.APP_VERSION)
         note_activity("待機中")
         message = f"設定を保存しました。\n\nログの保存先：{self.log_dir}"
-        if current_log_dir() != resolve_log_dir(settings.log_folder, config.app_dir()):
+        if current_log_dir() != tool_log_dir(settings.log_folder, config.app_dir()):
             message += "\n（指定のフォルダに書き込めないため、この PC の中のフォルダを使っています）"
         self._count_open_errors(again=False)
         if self._alive(CLEAN) is not None:

@@ -4,7 +4,7 @@
 
 【起動に失敗したとき】
 フォルダの一部が欠けた・設定ファイルが壊れた・必要な部品が無い、などで本体を組み立てられないときも、
-黙って消えず、理由を画面に出して、この PC の中に記録を残す（起動できなかった_PC名.log）。
+黙って消えず、理由を画面に出して、この PC の中に記録を残す（logs\photocleaner\photocleaner_起動できなかった_PC名.log）。
 理由を出しているあいだも、アプリのフォルダの中のファイルを開いたままにしない（作業フォルダも
 アプリのフォルダから外す）。理由の画面を閉じれば Python は終わり、フォルダを消したり置き換えたりできる。
 """
@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import platform
 import sys
 import traceback
@@ -64,9 +65,14 @@ def _leave_app_folder() -> None:
             continue
 
 
+# ログの置き場所と名前の決まり（utils/log_names.py と同じ。起動に失敗したときは部品が壊れているかもしれないので、
+# ここに直接書く。食い違わないことはテストで確かめる）
+TOOL_ID = "photocleaner"
+
+
 def _startup_log_dirs() -> List[Path]:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    return [APP_DIR / "logs", base / "PhotoCleaner" / "logs"]
+    return [APP_DIR / "logs" / TOOL_ID, base / "PhotoCleaner" / "logs" / TOOL_ID]
 
 
 def write_startup_failure(what: str, exc: BaseException) -> str:
@@ -74,8 +80,8 @@ def write_startup_failure(what: str, exc: BaseException) -> str:
 
     書いた場所を返す（書けなければ空）。
     """
-    pc = "".join(c if c.isalnum() or c in "-_" else "_" for c in
-                 (os.environ.get("COMPUTERNAME") or platform.node() or "PC")) or "PC"
+    # PC の名前（utils/event_rules.safe_name と同じ形）
+    pc = re.sub(r'[\\/:*?"<>|\s]+', "_", os.environ.get("COMPUTERNAME") or platform.node() or "PC").strip("_") or "PC"
     text = (f"=== {datetime.now():%Y-%m-%d %H:%M:%S} 起動できませんでした（{what}）\n"
             f"Python {sys.version.split()[0]} / {platform.platform()} / {sys.executable}\n"
             f"アプリのフォルダ: {APP_DIR}\n"
@@ -83,7 +89,7 @@ def write_startup_failure(what: str, exc: BaseException) -> str:
     for folder in _startup_log_dirs():
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"起動できなかった_{pc}.log"
+            path = folder / f"{TOOL_ID}_起動できなかった_{pc}.log"
             with open(path, "a", encoding="utf-8") as f:
                 f.write(text)
             return str(path)

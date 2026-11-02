@@ -43,7 +43,7 @@ class ForcedExitTest(unittest.TestCase):
 
     def test_forced_exit_is_recorded_with_a_number(self):
         lu.check_previous_run()
-        marker = self.local / f"running_{lu.terminal_tag()}.json"
+        marker = self.local / "photocleaner" / f"photocleaner_起動中_{lu.terminal_tag()}.json"
         self.assertTrue(marker.exists())
         event_id = lu.mark_forced_exit("止まらなかった画面：印刷")
         self.assertRegex(event_id, r"^E\d{4}-\d{4}-[0-9A-Z]{3}$")
@@ -58,7 +58,7 @@ class ForcedExitTest(unittest.TestCase):
         lu.release_files()
         self.assertIsNone(lu._state["crash_file"])
         self.assertIsNone(lu.current_log_dir())
-        self.assertFalse((self.local / f"running_{lu.terminal_tag()}.json").exists())
+        self.assertFalse((self.local / "photocleaner" / f"photocleaner_起動中_{lu.terminal_tag()}.json").exists())
 
 
 class StartupFailureTest(unittest.TestCase):
@@ -82,10 +82,19 @@ class StartupFailureTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("No module named 'gui'", shown[0])
         self.assertIn("フォルダを入れ直してください", shown[0])
-        written = next(logs.glob("起動できなかった_*.log"))
+        written = next(logs.glob("photocleaner_起動できなかった_*.log"))
         self.assertIn(str(written), shown[0])
         self.assertIn("ModuleNotFoundError", written.read_text(encoding="utf-8"))
         self.assertNotEqual(Path(os.getcwd()).resolve(), main.APP_DIR)  # アプリのフォルダを掴まない
+
+    def test_startup_failure_log_follows_the_naming_rule(self):
+        from utils import log_names
+        self.assertEqual(main.TOOL_ID, log_names.TOOL_ID)
+        dirs = main._startup_log_dirs()
+        self.assertTrue(all(d.name == log_names.TOOL_ID and d.parent.name == "logs" for d in dirs))
+        with mock.patch.object(main, "_startup_log_dirs", return_value=[Path(self.tmp.name) / "photocleaner"]):
+            written = Path(main.write_startup_failure("試し", RuntimeError("x")))
+        self.assertEqual(written.name, log_names.startup_failed_file(lu.terminal_tag()))
 
     def test_broken_settings_do_not_leave_python_silently(self):
         shown = []

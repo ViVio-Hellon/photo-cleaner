@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -13,7 +14,8 @@ from typing import Callable
 
 import config
 from config import APP_NAME, LOG_LEVELS, Settings
-from utils.logging_utils import log_status, resolve_log_dir
+from utils import log_names
+from utils.logging_utils import log_status, resolve_log_dir, tool_log_dir
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +47,11 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(frame, textvariable=self.var_resolved, style="Sub.TLabel", wraplength=520).grid(
             row=2, column=1, columnspan=2, sticky="w")
         state = log_status()
-        ttk.Label(frame, text="相対パスはアプリのフォルダから。%LOCALAPPDATA% などの環境変数も使えます。\n"
-                              "共有フォルダ（\\\\サーバー\\共有\\PhotoCleaner\\logs など）にすると、全部の PC の"
-                              "エラーを 1 か所で見られます。ファイル名に PC の名前"
+        ttk.Label(frame, text="ログの出力パスを指定します。この中に「photocleaner」フォルダを作り、その中に"
+                              "「photocleaner_」で始まる名前で書きます（出力パスの直下には置きません）。"
+                              "相対パスはアプリのフォルダから。%LOCALAPPDATA% などの環境変数も使えます。\n"
+                              "日報などほかのツールと同じ共有フォルダ（\\\\サーバー\\共有\\logs など）にすると、"
+                              "ツールごとのフォルダ（nippou・photocleaner …）に分かれて並びます。ファイル名に PC の名前"
                               f"（この PC は {state['terminal']}）が入るので、何台で同じフォルダにしても混ざりません。",
                   style="Sub.TLabel", wraplength=520, justify="left").grid(row=3, column=1, columnspan=2, sticky="w")
         where = f"いまの保存先：{current_log_dir}"
@@ -83,7 +87,9 @@ class SettingsDialog(tk.Toplevel):
         entry.focus_set()
 
     def _show_resolved(self) -> None:
-        self.var_resolved.set(f"→ {resolve_log_dir(self.var_folder.get(), config.app_dir())}")
+        folder = tool_log_dir(self.var_folder.get(), config.app_dir())
+        example = log_names.log_file(datetime.now().date(), log_status()["terminal_tag"])
+        self.var_resolved.set(f"→ {folder}\n　（例 {folder / example}）")
 
     def _browse(self) -> None:
         current = resolve_log_dir(self.var_folder.get(), config.app_dir())
@@ -101,7 +107,7 @@ class SettingsDialog(tk.Toplevel):
         except ValueError:
             messagebox.showwarning(APP_NAME, "保存日数は 0 以上の整数で入力してください。", parent=self)
             return
-        folder = resolve_log_dir(folder_text, config.app_dir())
+        folder = tool_log_dir(folder_text, config.app_dir())
         try:
             folder.mkdir(parents=True, exist_ok=True)
             probe = folder / ".write_test"
