@@ -141,6 +141,20 @@ class LoggingTest(unittest.TestCase):
                              app / "env" / "x")
         self.assertEqual(lu.resolve_log_dir(str(app / "abs"), Path("/elsewhere")), app / "abs")
 
+    def test_log_root_blank_means_this_pc_logs(self):
+        app = Path(self.tmp.name) / "アプリ"
+        self.assertEqual(lu.log_root("", app), app / "logs")
+        self.assertEqual(lu.log_root('  ""  ', app), app / "logs")
+        self.assertEqual(lu.tool_log_dir("", app), app / "logs" / "photocleaner")
+        self.assertEqual(lu.tool_log_dir(str(self.dir), app), self.dir / "photocleaner")
+        self.assertEqual(lu.tool_log_dir("共有", app), app / "共有" / "photocleaner")  # 相対はアプリのフォルダから
+        # この端末の logs に書けなければ %LOCALAPPDATA% の下（同じ形）
+        blocker = Path(self.tmp.name) / "ro"
+        blocker.write_text("x")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(Path(self.tmp.name) / "LA")}):
+            self.assertEqual(lu.tool_log_dir("", blocker),
+                             Path(self.tmp.name) / "LA" / "PhotoCleaner" / "logs" / "photocleaner")
+
     def test_old_logs_are_cleaned(self):
         tool = self.dir / "photocleaner"
         tool.mkdir(parents=True)

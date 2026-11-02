@@ -15,7 +15,7 @@
     "include_subfolders": false
   },
   "hash_chunk_size_kb": 1024,
-  "log_folder": "logs",
+  "log_dir": "",
   "log_level": "標準",
   "log_keep_days": 90
 }

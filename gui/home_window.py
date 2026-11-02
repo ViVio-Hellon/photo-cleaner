@@ -28,7 +28,7 @@ from gui.stop_wait import StopWait
 from gui.win_dnd import FileDropTarget
 from utils import event_log
 from utils.file_utils import describe_error, open_in_explorer
-from utils.logging_utils import (current_log_dir, local_log_dir, mark_forced_exit, note_activity, resolve_log_dir,
+from utils.logging_utils import (current_log_dir, local_log_dir, log_root, mark_forced_exit, note_activity,
                                  setup_logging, tool_log_dir)
 
 logger = logging.getLogger(__name__)
@@ -305,11 +305,11 @@ class HomeWindow:
     def _on_settings_saved(self, settings: Settings) -> None:
         event_log.operation("設定を保存した", screen=event_log.SCREEN_HOME)
         self.settings = settings
-        self.log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
+        self.log_dir = setup_logging(log_root(settings.log_dir, config.app_dir()), settings.log_level,
                                      settings.log_keep_days, local_log_dir(config.app_dir()), config.APP_VERSION)
         note_activity("待機中")
-        message = f"設定を保存しました。\n\nログの保存先：{self.log_dir}"
-        if current_log_dir() != tool_log_dir(settings.log_folder, config.app_dir()):
+        message = f"設定を保存しました。\n\nログの書き先：{self.log_dir}"
+        if current_log_dir() != tool_log_dir(settings.log_dir, config.app_dir()):
             message += "\n（指定のフォルダに書き込めないため、この PC の中のフォルダを使っています）"
         self._count_open_errors(again=False)
         if self._alive(CLEAN) is not None:

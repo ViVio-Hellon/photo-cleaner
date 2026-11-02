@@ -4,7 +4,7 @@
 
 【起動に失敗したとき】
 フォルダの一部が欠けた・設定ファイルが壊れた・必要な部品が無い、などで本体を組み立てられないときも、
-黙って消えず、理由を画面に出して、この PC の中に記録を残す（logs\photocleaner\photocleaner_起動できなかった_PC名.log）。
+黙って消えず、理由を画面に出して、この PC の中に記録を残す（logs\\photocleaner\\photocleaner_起動できなかった_PC名.log）。
 理由を出しているあいだも、アプリのフォルダの中のファイルを開いたままにしない（作業フォルダも
 アプリのフォルダから外す）。理由の画面を閉じれば Python は終わり、フォルダを消したり置き換えたりできる。
 """
@@ -131,7 +131,7 @@ def main() -> int:
     try:
         import config
         from utils.logging_utils import (check_previous_run, install_exception_hooks, local_log_dir,
-                                         log_environment, mark_clean_exit, resolve_log_dir, setup_logging)
+                                         log_environment, log_root, mark_clean_exit, setup_logging)
     except Exception as exc:
         return startup_failed("部品を読み込めませんでした", exc)
     try:
@@ -144,7 +144,7 @@ def main() -> int:
     # 2) 設定とログの準備
     try:
         settings = config.load_settings()
-        log_dir = setup_logging(resolve_log_dir(settings.log_folder, config.app_dir()), settings.log_level,
+        log_dir = setup_logging(log_root(settings.log_dir, config.app_dir()), settings.log_level,
                                 settings.log_keep_days, local_log_dir(config.app_dir()), config.APP_VERSION)
         install_exception_hooks()
     except Exception as exc:

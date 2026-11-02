@@ -12,7 +12,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List
+from typing import Iterable, List
 
 APP_NAME = "Photo Cleaner"
 APP_VERSION = "0.1.0"
@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # 設定の読み込みで見つかった問題（ログの準備ができてから記録する）
 LOAD_WARNINGS: List[str] = []
 LOG_LEVELS = ("標準", "詳細")
+LEGACY_LOG_KEY = "log_folder"  # ログの出力パスの前の名前（読むだけ。保存するときは log_dir にして消す）
 
 
 def app_dir() -> Path:
@@ -42,8 +43,9 @@ class Settings:
     remove_exif: bool = False
     include_subfolders: bool = False
     hash_chunk_size_kb: int = 1024
-    # ログの保存先。相対パスはアプリのフォルダから。%LOCALAPPDATA% や ~ も使える
-    log_folder: str = "logs"
+    # ログの出力パス（日報複合ツールと同じ「log_dir」）。この中の photocleaner フォルダに書く。
+    # 空ならこの端末の logs。相対パスはアプリのフォルダから。%LOCALAPPDATA% や ~、\\サーバー\共有 も使える
+    log_dir: str = ""
     log_level: str = "標準"  # 標準 / 詳細（詳細は 1 枚ごとの解析結果も記録する）
     log_keep_days: int = 90  # これより古いログ・レポートは起動時に削除（0 なら削除しない）
 
@@ -70,11 +72,17 @@ def load_settings() -> Settings:
     options = raw.get("default_options", {}) if isinstance(raw, dict) else {}
     values = dict(raw) if isinstance(raw, dict) else {}
     values.update(options if isinstance(options, dict) else {})
+    if "log_dir" not in values and isinstance(values.get(LEGACY_LOG_KEY), str):
+        # 前の名前「log_folder」（既定の "logs" は、この端末の logs と同じ意味）
+        legacy = values[LEGACY_LOG_KEY].strip()
+        values["log_dir"] = "" if legacy.strip("\\/ ").lower() in ("", "logs") else legacy
     for name in Settings.__dataclass_fields__:
         if name in values:
             default = getattr(settings, name)
             value = values[name]
-            if isinstance(default, bool) and isinstance(value, bool):
+            if name == "log_dir" and isinstance(value, str):
+                settings.log_dir = value.strip().strip('"')  # 空でもよい（この端末の logs）
+            elif isinstance(default, bool) and isinstance(value, bool):
                 setattr(settings, name, value)
             elif isinstance(default, int) and not isinstance(default, bool) and isinstance(value, int):
                 setattr(settings, name, value)
@@ -90,8 +98,8 @@ def load_settings() -> Settings:
     return settings
 
 
-def save_settings(updates: dict) -> None:
-    """settings.json の一部の項目だけを書き換える（他の項目や並びはそのまま残す）。"""
+def save_settings(updates: dict, remove: Iterable[str] = ()) -> None:
+    """settings.json の一部の項目だけを書き換える（他の項目や並びはそのまま残す）。remove の項目は消す。"""
     path = settings_path()
     try:
         raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -100,6 +108,8 @@ def save_settings(updates: dict) -> None:
     except (OSError, ValueError):
         raw = {}
     raw.update(updates)
+    for key in remove:
+        raw.pop(key, None)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

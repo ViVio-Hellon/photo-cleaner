@@ -84,6 +84,34 @@ class SettingsTest(unittest.TestCase):
             with mock.patch.object(config, "settings_path", return_value=path):
                 self.assertEqual(config.load_settings().duplicate_folder_name, "重複")
 
+    def test_log_dir_setting(self):
+        """ログの出力パス（log_dir）。空ならこの端末の logs。前の名前 log_folder も読む。"""
+        import json
+
+        import config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+
+            def load(data):
+                path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                with mock.patch.object(config, "settings_path", return_value=path):
+                    config.LOAD_WARNINGS.clear()
+                    return config.load_settings()
+            self.assertEqual(config.Settings().log_dir, "")
+            self.assertEqual(load({"log_dir": ""}).log_dir, "")
+            self.assertEqual(config.LOAD_WARNINGS, [])  # 空は不正ではない
+            self.assertEqual(load({"log_dir": r" \\server\共有\logs "}).log_dir, r"\\server\共有\logs")
+            self.assertEqual(load({"log_folder": "logs"}).log_dir, "")  # 前の既定は、この端末の logs と同じ
+            self.assertEqual(load({"log_folder": r"D:\ログ"}).log_dir, r"D:\ログ")
+            self.assertEqual(load({"log_folder": r"D:\ログ", "log_dir": r"E:\新"}).log_dir, r"E:\新")
+            # 保存すると log_dir になり、前の名前は消える（ほかの項目はそのまま）
+            path.write_text(json.dumps({"log_folder": "logs", "duplicate_folder_name": "dup"}), encoding="utf-8")
+            with mock.patch.object(config, "settings_path", return_value=path):
+                config.save_settings({"log_dir": r"\\server\logs"}, remove=[config.LEGACY_LOG_KEY])
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved, {"duplicate_folder_name": "dup", "log_dir": r"\\server\logs"})
+
 
 if __name__ == "__main__":
     unittest.main()

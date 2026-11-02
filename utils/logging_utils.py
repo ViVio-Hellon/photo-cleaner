@@ -8,7 +8,7 @@
     photocleaner_出来事_YYYY-MM-DD_PC名.jsonl  … エラー・警告・操作を番号つきで（なぜなぜ用。utils/event_log.py）
     photocleaner_なぜなぜ_PC名.jsonl           … 書いてもらったなぜなぜ
 
-この PC の中のフォルダ（logs\photocleaner）にだけ置くもの（共有に届かなくても書けるように）:
+この PC の中のフォルダ（logs\\photocleaner）にだけ置くもの（共有に届かなくても書けるように）:
     photocleaner_異常終了_PC名.log  … プログラムが異常終了したときの記録
     photocleaner_起動中_PC名.json   … 起動中の印（正常終了で消える。残っていれば前回は異常終了）
 
@@ -153,9 +153,16 @@ def resolve_log_dir(setting: str, app_dir: Path) -> Path:
     return path if path.is_absolute() else app_dir / path
 
 
+def log_root(setting: str, app_dir: Path) -> Path:
+    """設定の「ログの出力パス」。空ならこの端末の logs（local_log_dir）。"""
+    if not (setting or "").strip().strip('"'):
+        return local_log_dir(app_dir)
+    return resolve_log_dir(setting, app_dir)
+
+
 def tool_log_dir(setting: str, app_dir: Path) -> Path:
     """設定の出力パスの中の、このツールのフォルダ（実際に書く場所）。"""
-    return names.tool_dir(resolve_log_dir(setting, app_dir))
+    return names.tool_dir(log_root(setting, app_dir))
 
 
 def _writable(folder: Path) -> bool:
@@ -236,7 +243,7 @@ def setup_logging(log_dir: Path, level: str = "標準", keep_days: int = 90, loc
         logging.getLogger("photo_cleaner").warning(
             "設定のログフォルダ %s に書き込めないため、%s に保存します", requested, folder)
     if previous is not None and previous != folder:
-        event_log.note(f"ログの保存先を移しました: {previous} → {folder}", label="ログの保存先を変えた")
+        event_log.note(f"ログの書き先を移しました: {previous} → {folder}", label="ログの出力パスを変えた")
     removed = cleanup_old_logs(folder, keep_days, extra_dirs=[local], legacy_dirs=legacy)
     if removed:
         logging.getLogger("photo_cleaner").info("保存日数（%d 日）を過ぎたログを %d 件削除しました", keep_days, removed)
