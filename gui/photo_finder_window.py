@@ -37,6 +37,8 @@ PAD = 10
 TILE = 150  # 縮小画像 1 枚分の枠
 THUMB = 118
 DRIVE_WATCH_MS = 2000
+# 自分から選んで探し始めるドライブの種類（差し込んだカード・USB）。ネットワーク・ローカルディスクは選ぶまで探さない
+AUTO_SELECT_KINDS = (drives.KIND_REMOVABLE,)
 MTP_NOTE = ("スマホや一部のカメラは、USBでつないでもドライブにならず、ここに出ません（MTPという方式のため）。"
             "SDカードをカードリーダーで読み込むか、カメラのUSB設定を「マスストレージ」にしてください。")
 
@@ -66,6 +68,8 @@ class PhotoFinderWindow(tk.Toplevel):
         self.thumb_generation = 0
         self.thumb_requests: "queue.Queue[Tuple[int, Path]]" = queue.Queue()
         self.drive_mask: Optional[int] = None
+        self.pending_mask: Optional[int] = None  # 変わったばかりのドライブの並び（次の見張りでも同じなら受け入れる）
+        self.reselecting = False  # 一覧を作り直して、前と同じ場所を選び直しているところ（探し直さない）
         self.cols = 1
 
         self.var_place_note = tk.StringVar(value="")
@@ -193,13 +197,14 @@ class PhotoFinderWindow(tk.Toplevel):
         self._update_buttons()
 
     # ================================================================ 1. 場所
-    def _load_places(self, first: bool = False, newly: Optional[set] = None) -> None:
+    def _load_places(self, first: bool = False, newly: Optional[set] = None,
+                     found: Optional[List[drives.Place]] = None, mask: Optional[int] = None) -> None:
         current = str(self.place.path) if self.place else None
         tree = self.place_tree
         tree.delete(*tree.get_children())
         self.places = {}
-        found = drives.list_drives()
-        self.drive_mask = drives.drive_mask()
+        found = drives.list_drives() if found is None else found
+        self.drive_mask = drives.drive_mask() if mask is None else mask
         groups: Dict[str, str] = {}
         order = [drives.KIND_REMOVABLE, drives.KIND_FIXED, drives.KIND_NETWORK, drives.KIND_CDROM, drives.KIND_RAM,
                  drives.KIND_UNKNOWN]
@@ -217,15 +222,29 @@ class PhotoFinderWindow(tk.Toplevel):
         for place in drives.common_folders():
             iid = tree.insert(group, "end", text=place.title())
             self.places[iid] = place
-        # 新しくつながったカード（DCIM のあるものを優先）を選ぶ。無ければ前と同じ場所
+        # 新しく差し込んだカード・USB（DCIM のあるものを優先）を選ぶ。ネットワークドライブなどは、
+        # 現れても勝手に選ばない（付いたり外れたりするドライブを、そのたびに探し直さないように）
         target = None
         if newly:
-            fresh = [i for i, p in self.places.items() if str(p.path) in newly and p.ready]
+            fresh = [i for i, p in self.places.items() if str(p.path) in newly and p.ready
+                     and (p.kind in AUTO_SELECT_KINDS or p.has_dcim)]
             fresh.sort(key=lambda i: not self.places[i].has_dcim)
             target = fresh[0] if fresh else None
-        if target is None and current:
-            target = next((i for i, p in self.places.items() if str(p.path) == current), None)
-        if target is None and first:
+        if target is not None:
+            tree.selection_set(target)
+            tree.see(target)
+            return
+        if current:
+            # 前と同じ場所を選び直すだけ（探し直さない。見ていたフォルダ・写真はそのまま）
+            same = next((i for i, p in self.places.items() if str(p.path) == current), None)
+            if same is not None:
+                if same not in tree.selection():
+                    self.reselecting = True  # 選んだ知らせ（<<TreeviewSelect>>）を受けたところで消す
+                    self.after(1000, lambda: setattr(self, "reselecting", False))
+                    tree.selection_set(same)
+                tree.see(same)
+                return
+        if first:
             cameras = [i for i, p in self.places.items() if p.has_dcim and p.ready]
             target = cameras[0] if len(cameras) == 1 else None  # カメラのカードが 1 枚だけなら、すぐ探す
         if target is not None:
@@ -236,12 +255,20 @@ class PhotoFinderWindow(tk.Toplevel):
         """カードを差し込んだ・抜いたことに気付いて、一覧を作り直す。"""
         try:
             mask = drives.drive_mask()
-            if self.drive_mask is not None and mask != self.drive_mask:
+            if self.drive_mask is None or mask == self.drive_mask:
+                self.pending_mask = None
+            elif mask != self.pending_mask:
+                # 変わったのを見つけたら、次の見張り（2 秒後）でも同じかを確かめてから受け入れる。
+                # 一瞬だけ現れて消えるネットワークドライブなどで、一覧を作り直し続けないように
+                self.pending_mask = mask
+            else:
+                self.pending_mask = None
+                found = drives.list_drives()
                 before = {str(p.path) for p in self.places.values() if p.is_drive}
-                after = {str(p.path) for p in drives.list_drives()}
+                after = {str(p.path) for p in found}
                 newly = after - before
                 logger.info("ドライブがつながった・外れた: 追加 %s / 外れた %s", sorted(newly), sorted(before - after))
-                self._load_places(newly=newly)
+                self._load_places(newly=newly, found=found, mask=mask)
                 if newly:
                     self.var_scan.set(f"新しくつながった {', '.join(sorted(drives.drive_name(Path(n)) for n in newly))}"
                                       " を見つけました。")
@@ -256,6 +283,10 @@ class PhotoFinderWindow(tk.Toplevel):
         selection = self.place_tree.selection()
         place = self.places.get(selection[0]) if selection else None
         if place is None:
+            return
+        reselecting, self.reselecting = self.reselecting, False
+        if reselecting and self.place is not None and self.place.path == place.path:
+            self.place = place  # 一覧を作り直しただけ（探し直さない）
             return
         self.var_place_note.set(place.note() or str(place.path))
         if not place.ready:
@@ -351,6 +382,8 @@ class PhotoFinderWindow(tk.Toplevel):
     def _on_folder_selected(self) -> None:
         selection = self.folder_tree.selection()
         folder = self.folders.get(selection[0]) if selection else None
+        if folder is not None and folder.path == self.folder:
+            return  # 同じフォルダを選び直しただけ（読み直さない）
         self._show_folder(folder.path if folder else None)
 
     def _show_folder(self, path: Optional[Path]) -> None:

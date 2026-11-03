@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Iterable, List
 
 APP_NAME = "Photo Cleaner"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"  # 変えたら上げる（ログ・メニューで、どの版が動いているか分かるように）
 
 logger = logging.getLogger(__name__)
 
