@@ -43,7 +43,7 @@ from utils import event_log, log_writer
 from utils import log_names as names
 
 _local = threading.local()
-_state = {"dir": None, "local": None, "legacy": [], "handlers": [], "crash_file": None}
+_state = {"dir": None, "local": None, "legacy": [], "handlers": [], "crash_file": None, "marker_owner": True}
 
 
 def terminal_tag() -> str:
@@ -373,11 +373,26 @@ def check_previous_run(folder: Optional[Path] = None) -> Optional[str]:
         return None
     marker = folder / _marker_name()
     message = None
+    _state["marker_owner"] = True
+    previous: dict = {}
     if marker.exists():
         try:
             previous = json.loads(marker.read_text(encoding="utf-8"))
+            if not isinstance(previous, dict):
+                previous = {}
         except (OSError, ValueError):
             previous = {}
+        try:
+            written = marker.stat().st_mtime
+        except OSError:
+            written = None
+    if marker.exists() and still_running(previous, written):
+        # もう 1 つの Photo Cleaner が動いている（二重に起動した）。異常終了ではないので知らせない。
+        # 印はその起動のもの：こちらは書き換えない・消さない
+        _state["marker_owner"] = False
+        logging.getLogger("photo_cleaner").info("ほかの Photo Cleaner が動いています（pid %s）", previous.get("pid"))
+        return None
+    if marker.exists():
         message = (f"前回（{previous.get('started', '不明')} 起動）の Photo Cleaner は正常に終了しませんでした。"
                    f"最後の操作: {previous.get('activity', '不明')}")
         tail = _tail(folder / crash_log_name(), 4000)
@@ -403,7 +418,7 @@ def mark_clean_exit() -> None:
     folder = _state["local"] or _state["dir"]
     if folder is not None:
         try:
-            (folder / _marker_name()).unlink()
+            _remove_marker(folder)
         except OSError:
             pass
     logging.getLogger("photo_cleaner").info("正常終了")
@@ -426,7 +441,7 @@ def mark_forced_exit(reason: str) -> str:
     folder = _state["local"] or _state["dir"]
     if folder is not None:
         try:
-            (folder / _marker_name()).unlink()
+            _remove_marker(folder)
         except OSError:
             pass
     log_writer.flush(5.0)
@@ -442,14 +457,94 @@ def release_files() -> None:
     folder = _state["local"] or _state["dir"]
     if folder is not None:
         try:
-            (folder / _marker_name()).unlink()
+            _remove_marker(folder)
         except OSError:
             pass
     shutdown_logging()
 
 
+def process_start_time(pid: int) -> Optional[float]:
+    """プロセスが起動した時刻（エポック秒）。そのプロセスが無い・調べられなければ None。
+
+    Windows はプロセスの番号を使い回すので、番号だけでは「同じプロセス」と言えない。番号と起動時刻を組で見る。
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if pid <= 0:
+        return None
+    if sys.platform.startswith("win"):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        kernel32.GetProcessTimes.restype = wintypes.BOOL
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            code = wintypes.DWORD()
+            if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+                return None
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel32.GetProcessTimes(handle, *[ctypes.byref(t) for t in times]):
+                return None
+            ft = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            return ft / 10_000_000 - 11_644_473_600
+        finally:
+            kernel32.CloseHandle(handle)
+    try:  # Linux（開発環境）
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        boot = next(float(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
+                    if line.startswith("btime"))
+        return boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+START_TOLERANCE = 2.0  # 起動時刻の食い違いを許す秒数（丸め）
+
+
+def still_running(marker: dict, written: Optional[float] = None) -> bool:
+    """印を書いたプロセスがまだ動いているか。番号と起動時刻の両方が合うときだけ「動いている」。
+
+    起動時刻の無い前の版の印は、「印を書いた時刻より後に起動したプロセスは、書いた本人ではない」とみなす。
+    """
+    try:
+        pid = int(marker.get("pid") or 0)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    started = process_start_time(pid)
+    if started is None:
+        return False
+    recorded = marker.get("process_started")
+    if isinstance(recorded, (int, float)):
+        return abs(started - recorded) <= START_TOLERANCE
+    return written is not None and started <= written + START_TOLERANCE
+
+
+def _remove_marker(folder: Path) -> None:
+    if not _state.get("marker_owner", True):
+        return  # ほかの起動の印
+    try:
+        (folder / _marker_name()).unlink()
+    except OSError:
+        pass
+
+
 def _write_marker(folder: Path, activity: str) -> None:
-    data = {"pid": os.getpid(), "started": getattr(_write_marker, "started", None) or
+    if not _state.get("marker_owner", True):
+        return  # ほかの起動が動いている：その印を書き換えない
+    data = {"pid": os.getpid(), "process_started": process_start_time(os.getpid()), "started": getattr(_write_marker, "started", None) or
             datetime.now().isoformat(timespec="seconds"), "activity": activity,
             "updated": datetime.now().isoformat(timespec="seconds"), "run_id": current_run_id()}
     _write_marker.started = data["started"]  # type: ignore[attr-defined]

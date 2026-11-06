@@ -61,6 +61,69 @@ class ForcedExitTest(unittest.TestCase):
         self.assertFalse((self.local / "photocleaner" / f"photocleaner_起動中_{lu.terminal_tag()}.json").exists())
 
 
+class SecondLaunchTest(unittest.TestCase):
+    """起動中の印：番号と起動時刻の両方が合うときだけ「動いている」とみなす（番号の使い回しで誤らない）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.local = Path(self.tmp.name) / "この PC"
+        lu.setup_logging(Path(self.tmp.name) / "logs", local_dir=self.local)
+        self.marker = self.local / "photocleaner" / f"photocleaner_起動中_{lu.terminal_tag()}.json"
+
+    def tearDown(self):
+        lu.shutdown_logging()
+        log_writer.reset()
+        self.tmp.cleanup()
+
+    def write(self, data, mtime=None):
+        import json
+        self.marker.parent.mkdir(parents=True, exist_ok=True)
+        self.marker.write_text(json.dumps(data), encoding="utf-8")
+        if mtime is not None:
+            os.utime(self.marker, (mtime, mtime))
+
+    def test_marker_records_pid_and_start_time(self):
+        import json
+        lu.check_previous_run()
+        data = json.loads(self.marker.read_text(encoding="utf-8"))
+        self.assertEqual(data["pid"], os.getpid())
+        self.assertAlmostEqual(data["process_started"], lu.process_start_time(os.getpid()), delta=1)
+
+    def test_other_running_instance_is_not_reported_and_its_marker_is_kept(self):
+        import subprocess, sys, time
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.kill)
+        time.sleep(0.3)
+        mine = {"pid": other.pid, "process_started": lu.process_start_time(other.pid), "activity": "印刷"}
+        self.write(mine)
+        before = self.marker.read_bytes()
+        self.assertIsNone(lu.check_previous_run())  # 二重に起動しただけ：異常終了と言わない
+        lu.note_activity("待機中")
+        lu.mark_clean_exit()
+        self.assertEqual(self.marker.read_bytes(), before)  # 相手の印を書き換えない・消さない
+
+    def test_reused_pid_is_not_taken_for_a_running_instance(self):
+        import subprocess, sys, time
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.kill)
+        time.sleep(0.3)
+        # 同じ番号だが起動時刻が違う（再起動のあと、別のプログラムが番号を使い回した）
+        self.write({"pid": other.pid, "process_started": lu.process_start_time(other.pid) - 3600, "activity": "印刷"})
+        self.assertIn("正常に終了しませんでした", lu.check_previous_run())
+        # 前の版の印（起動時刻なし）：印を書いたあとに起動したプロセスは、書いた本人ではない
+        self.write({"pid": other.pid, "activity": "印刷"}, mtime=time.time() - 3600)
+        self.assertIn("正常に終了しませんでした", lu.check_previous_run())
+        # 前の版の印で、書く前から動いているプロセス：本人とみなす
+        self.write({"pid": other.pid, "activity": "印刷"}, mtime=time.time() + 5)
+        self.assertIsNone(lu.check_previous_run())
+
+    def test_dead_pid_and_broken_marker(self):
+        self.write({"pid": 999999999, "process_started": 1.0})
+        self.assertIn("正常に終了しませんでした", lu.check_previous_run())
+        self.write({"pid": "x"})
+        self.assertIn("正常に終了しませんでした", lu.check_previous_run())
+
+
 class StartupFailureTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
