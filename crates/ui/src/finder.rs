@@ -86,8 +86,14 @@ pub fn call(app: &Arc<App>, w: &Arc<Win>, name: &str, a: &Args) -> Result<Value,
                 Select::None => Value::Null,
                 Select::NotReady(_, m) => json!({"note": note, "empty": m}),
                 Select::Keep(_) => json!({"note": note, "same": true}),
-                Select::Scan(p) => { scan(app, w, id, p); json!({"note": note, "scan": id, "title": title}) }
+                Select::Scan(_) => json!({"note": note, "scan": id, "title": title}),
             }
+        }
+        // 画面の用意ができてから探し始める（すぐ終わる検索の知らせを、画面が取りこぼさないように）
+        "finder.scan" => {
+            let root = state(w, |s: &mut State| s.scanning.clone().filter(|_| s.scan as i64 == a.i64("scan")));
+            if let Some(root) = root { scan(app, w, a.i64("scan") as u64, root); }
+            Value::Null
         }
         "finder.photos" => match photo_finder::list_photos(&a.path("path")) {
             Err(e) => json!({"photos": [], "error": e.to_string()}),

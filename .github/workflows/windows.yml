@@ -29,6 +29,8 @@ jobs:
         with: { python-version: "3.12" }
       - name: build the answer tools
         run: cargo build -p pc-photo -p pc-imaging -p pc-audio -p pc-print -p pc-places --examples
+      - name: the answer tool for sound gets the same manifest as the EXE
+        run: cargo rustc -p pc-audio --example audio_compare -- -C link-arg=/MANIFEST:EMBED "-Clink-arg=/MANIFESTINPUT:$env:GITHUB_WORKSPACE\crates\app\app.manifest"
       - name: images by WIC
         if: always()
         run: python compat/wic_compare.py

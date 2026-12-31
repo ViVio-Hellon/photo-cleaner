@@ -41,6 +41,7 @@
       scan = r.scan; scanning = true; stop.disabled = false;
       folders = new Map(); list.set([]); await showFolder(null);
       panel.begin(pc.stages([["scan", "探す", 1]]), `${r.title} の中を探しています…`);
+      await call("finder.scan", { scan: r.scan });
     }
     // ---------------------------------------------------------------- 2. フォルダ
     const rowOf = f => ({ key: f.path, cells: [f.label, f.count_text, f.period], color: f.camera ? "#0b57d0" : "" });

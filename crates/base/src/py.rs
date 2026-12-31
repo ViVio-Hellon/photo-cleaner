@@ -253,7 +253,8 @@ pub fn head(s: &str, n: usize) -> String {
 // ---------------------------------------------------------------- pathlib の決まり
 
 pub fn name(p: &Path) -> String {
-    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    let n = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if cfg!(windows) && n.chars().count() == 2 && n.ends_with(':') { String::new() } else { n } // 「ß:」のような、文字がドライブでも名前は無い
 }
 
 /// `Path.suffix`（".jpg"。無ければ ""）

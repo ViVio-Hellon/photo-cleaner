@@ -55,7 +55,7 @@ fn whole_story() {
     let _ = r"書式が同じなら値が違っても同じ警告";
     flush();
     let text = std::fs::read_to_string(out.join(n::log_file(today, &tag))).unwrap();
-    assert!(text.contains(&format!("[{run}] core.x: [E104] 重複の退避に失敗: E:/写真/a.jpg — ")) && text.contains(&issue.event_id));
+    assert!(text.contains(&format!("[{run}] core.x: [E104] 重複の退避に失敗: {} — ", pc_base::py::disp(Path::new("E:/写真/a.jpg")))) && text.contains(&issue.event_id));
     let messages: Vec<String> = load().iter().map(|x| s(x, "message")).collect();
     assert!(["AAA", "BBB"].iter().all(|m| messages.iter().any(|x| x == m)) && !["CCC", "DDD"].iter().any(|m| messages.iter().any(|x| x == m)), "日報の記録は出さない");
     assert_eq!(names(&shared).into_iter().filter(|x| x.starts_with("photocleaner")).collect::<Vec<_>>(), ["photocleaner"]);
