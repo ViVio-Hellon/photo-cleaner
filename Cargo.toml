@@ -1,7 +1,7 @@
 # Photo Cleaner（Rust 版）。作りは docs/Rust移行台帳.md。
 [workspace]
 resolver = "2"
-members = ["crates/base", "crates/photo", "crates/imaging", "crates/audio", "crates/print", "crates/places"]
+members = ["crates/base", "crates/photo", "crates/imaging", "crates/audio", "crates/print", "crates/places", "crates/ui", "crates/app"]
 
 [workspace.package]
 version = "1.0.0"
@@ -21,6 +21,7 @@ pc-imaging = { path = "crates/imaging" }
 pc-audio = { path = "crates/audio" }
 pc-print = { path = "crates/print" }
 pc-places = { path = "crates/places" }
+pc-ui = { path = "crates/ui" }
 
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"

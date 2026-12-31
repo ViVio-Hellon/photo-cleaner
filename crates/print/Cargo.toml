@@ -6,7 +6,12 @@ publish.workspace = true
 
 [dependencies]
 pc-base.workspace = true
+pc-imaging.workspace = true
 serde_json.workspace = true
+regex.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

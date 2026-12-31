@@ -65,7 +65,7 @@ pub fn classify(e: &PcError) -> &'static str {
         Kind::CodecUnavailable => "E401",
         Kind::ImageDecode => "E402",
         Kind::ImageTooLarge => "E404",
-        Kind::Conversion => "E403",
+        Kind::Conversion | Kind::Wic => "E403",
         Kind::FileChanged => "E201",
         Kind::Unsupported => "E301",
         Kind::Corrupt | Kind::PhotoCleaner => "E302",

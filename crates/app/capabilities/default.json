@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "画面から呼んでよいもの（自分の窓の知らせを受け取ることと、api の 1 つだけ）",
+  "windows": ["*"],
+  "permissions": ["core:default"]
+}

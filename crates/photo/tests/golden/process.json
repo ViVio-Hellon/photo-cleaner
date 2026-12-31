@@ -1,0 +1,2911 @@
+{
+ "files": [
+  [
+   "IMG_0001.HEIC",
+   "heic_full"
+  ],
+  [
+   "IMG_0001_copy.HEIC",
+   "heic_full"
+  ],
+  [
+   "IMG_0001_old.HEIC",
+   "heic_full"
+  ],
+  [
+   "IMG_0002.JPG",
+   "jpeg_gps"
+  ],
+  [
+   "IMG_10.PNG",
+   "png_full"
+  ],
+  [
+   "IMG_3.PNG",
+   "png_plain"
+  ],
+  [
+   "違う形式.jpg",
+   "png_raw"
+  ],
+  [
+   "壊れ,た.jpg",
+   "jpeg_no_eoi"
+  ],
+  [
+   "iptc.jpeg",
+   "jpeg_iptc"
+  ],
+  [
+   "cut.jpg",
+   "jpeg_mpf_cut"
+  ],
+  [
+   "iinf.heic",
+   "heic_bad_iinf"
+  ],
+  [
+   "2024/05/IMG_0100.JPG",
+   "jpeg_gps100"
+  ],
+  [
+   "2024/IMG_0002 (1).JPG",
+   "jpeg_gps"
+  ],
+  [
+   "重複/x.jpg",
+   "jpeg_gps"
+  ],
+  [
+   "memo.txt",
+   null
+  ],
+  [
+   "空.jpg",
+   null
+  ],
+  [
+   "._IMG_0001.HEIC",
+   "xmp"
+  ]
+ ],
+ "scenes": [
+  {
+   "options": [
+    true,
+    true,
+    false
+   ],
+   "answer": {
+    "calls": [
+     [
+      "scan",
+      0,
+      2,
+      "photos（1／2件目） 見つかった写真 0枚"
+     ],
+     [
+      "scan",
+      1,
+      2,
+      "無い.jpg（2／2件目） 見つかった写真 14枚"
+     ],
+     [
+      "scan",
+      2,
+      2,
+      "見つかった写真 14枚"
+     ],
+     [
+      "inspect",
+      0,
+      14,
+      "cut.jpg（1／14枚）"
+     ],
+     [
+      "inspect",
+      1,
+      14,
+      "iinf.heic（2／14枚）"
+     ],
+     [
+      "inspect",
+      2,
+      14,
+      "IMG_0001.HEIC（3／14枚）"
+     ],
+     [
+      "inspect",
+      3,
+      14,
+      "IMG_0001_copy.HEIC（4／14枚）"
+     ],
+     [
+      "inspect",
+      4,
+      14,
+      "IMG_0001_old.HEIC（5／14枚）"
+     ],
+     [
+      "inspect",
+      5,
+      14,
+      "IMG_0002.JPG（6／14枚）"
+     ],
+     [
+      "inspect",
+      6,
+      14,
+      "IMG_3.PNG（7／14枚）"
+     ],
+     [
+      "inspect",
+      7,
+      14,
+      "IMG_10.PNG（8／14枚）"
+     ],
+     [
+      "inspect",
+      8,
+      14,
+      "iptc.jpeg（9／14枚）"
+     ],
+     [
+      "inspect",
+      9,
+      14,
+      "壊れ,た.jpg（10／14枚）"
+     ],
+     [
+      "inspect",
+      10,
+      14,
+      "空.jpg（11／14枚）"
+     ],
+     [
+      "inspect",
+      11,
+      14,
+      "違う形式.jpg（12／14枚）"
+     ],
+     [
+      "inspect",
+      12,
+      14,
+      "IMG_0002 (1).JPG（13／14枚）"
+     ],
+     [
+      "inspect",
+      13,
+      14,
+      "IMG_0100.JPG（14／14枚）"
+     ],
+     [
+      "hash",
+      0,
+      6,
+      "IMG_0001.HEIC（1／6枚）"
+     ],
+     [
+      "hash",
+      1,
+      6,
+      "IMG_0001_copy.HEIC（2／6枚）"
+     ],
+     [
+      "hash",
+      2,
+      6,
+      "IMG_0001_old.HEIC（3／6枚）"
+     ],
+     [
+      "hash",
+      3,
+      6,
+      "IMG_0002.JPG（4／6枚）"
+     ],
+     [
+      "hash",
+      4,
+      6,
+      "IMG_0002 (1).JPG（5／6枚）"
+     ],
+     [
+      "move",
+      0,
+      3,
+      "IMG_0001_old.HEIC（1／3枚）"
+     ],
+     [
+      "move",
+      1,
+      3,
+      "IMG_0001_copy.HEIC（2／3枚）"
+     ],
+     [
+      "move",
+      2,
+      3,
+      "IMG_0002 (1).JPG（3／3枚）"
+     ],
+     [
+      "clean",
+      0,
+      11,
+      "cut.jpg（1／11枚）"
+     ],
+     [
+      "clean",
+      1,
+      11,
+      "iinf.heic（2／11枚）"
+     ],
+     [
+      "clean",
+      2,
+      11,
+      "IMG_0001.HEIC（3／11枚）"
+     ],
+     [
+      "clean",
+      3,
+      11,
+      "IMG_0002.JPG（4／11枚）"
+     ],
+     [
+      "clean",
+      4,
+      11,
+      "IMG_3.PNG（5／11枚）"
+     ],
+     [
+      "clean",
+      5,
+      11,
+      "IMG_10.PNG（6／11枚）"
+     ],
+     [
+      "clean",
+      6,
+      11,
+      "iptc.jpeg（7／11枚）"
+     ],
+     [
+      "clean",
+      7,
+      11,
+      "壊れ,た.jpg（8／11枚）"
+     ],
+     [
+      "clean",
+      8,
+      11,
+      "空.jpg（9／11枚）"
+     ],
+     [
+      "clean",
+      9,
+      11,
+      "違う形式.jpg（10／11枚）"
+     ],
+     [
+      "clean",
+      10,
+      11,
+      "IMG_0100.JPG（11／11枚）"
+     ]
+    ],
+    "space": 10075,
+    "files": [
+     [
+      "BASE/photos/cut.jpg",
+      1157,
+      1700000000.0,
+      "BASE/photos",
+      0,
+      "cut.jpg"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      1103,
+      1700000000.0,
+      "BASE/photos",
+      1,
+      "iinf.heic"
+     ],
+     [
+      "BASE/photos/IMG_0001.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      2,
+      "IMG_0001.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_copy.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      3,
+      "IMG_0001_copy.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_old.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      4,
+      "IMG_0001_old.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0002.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      5,
+      "IMG_0002.JPG"
+     ],
+     [
+      "BASE/photos/IMG_3.PNG",
+      155,
+      1700000000.0,
+      "BASE/photos",
+      6,
+      "IMG_3.PNG"
+     ],
+     [
+      "BASE/photos/IMG_10.PNG",
+      1207,
+      1700000000.0,
+      "BASE/photos",
+      7,
+      "IMG_10.PNG"
+     ],
+     [
+      "BASE/photos/iptc.jpeg",
+      687,
+      1700000000.0,
+      "BASE/photos",
+      8,
+      "iptc.jpeg"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      1282,
+      1700000000.0,
+      "BASE/photos",
+      9,
+      "壊れ,た.jpg"
+     ],
+     [
+      "BASE/photos/空.jpg",
+      0,
+      1700000000.0,
+      "BASE/photos",
+      10,
+      "空.jpg"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      533,
+      1700000000.0,
+      "BASE/photos",
+      11,
+      "違う形式.jpg"
+     ],
+     [
+      "BASE/photos/2024/IMG_0002 (1).JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      12,
+      "2024/IMG_0002 (1).JPG"
+     ],
+     [
+      "BASE/photos/2024/05/IMG_0100.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      13,
+      "2024/05/IMG_0100.JPG"
+     ]
+    ],
+    "a_issues": [
+     [
+      "BASE/photos/._IMG_0001.HEIC",
+      "読み込み",
+      "macOS の付随ファイルのため対象外です",
+      "対象外",
+      "S002",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/memo.txt",
+      "読み込み",
+      "対応していない形式のため対象外です",
+      "対象外",
+      "S001",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/空.jpg",
+      "読み込み",
+      "ファイルが空（0 バイト）です",
+      "警告",
+      "W303",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/無い.jpg",
+      "読み込み",
+      "ファイルが見つかりません",
+      "エラー",
+      "E103",
+      [
+       "ファイルが見つかりません（errno 2・ファイル・フォルダが見つかりません）",
+       "（考えられる原因）読み込みの後に、ファイルが移動・削除・名前変更された",
+       "（考えられる原因）外付けドライブやネットワークが切断された"
+      ],
+      "ファイルの場所を確認して、もう一度読み込んでください。",
+      "FileNotFoundError: [Errno 2] ファイル・フォルダが見つかりません: 'BASE/無い.jpg'",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/cut.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      "読み込み",
+      "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+      "エラー",
+      "E302",
+      [
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "（考えられる原因）コピーや転送の途中で切れた",
+       "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+       "（考えられる原因）ディスクの不良"
+      ],
+      "元の場所（iPhone など）からもう一度コピーしてください。",
+      "CorruptImageError: HEIF のボックス長が不正です",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      "読み込み",
+      "拡張子と中身の形式が異なります（中身は PNG）",
+      "警告",
+      "W301",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ]
+    ],
+    "groups": [
+     [
+      "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+      2237,
+      [
+       "BASE/photos/IMG_0001.HEIC",
+       2237,
+       1700000000.0,
+       "BASE/photos",
+       2,
+       "IMG_0001.HEIC"
+      ],
+      [
+       [
+        "BASE/photos/IMG_0001_old.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        4,
+        "IMG_0001_old.HEIC"
+       ],
+       [
+        "BASE/photos/IMG_0001_copy.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        3,
+        "IMG_0001_copy.HEIC"
+       ]
+      ]
+     ],
+     [
+      "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+      857,
+      [
+       "BASE/photos/IMG_0002.JPG",
+       857,
+       1700000000.0,
+       "BASE/photos",
+       5,
+       "IMG_0002.JPG"
+      ],
+      [
+       [
+        "BASE/photos/2024/IMG_0002 (1).JPG",
+        857,
+        1700000000.0,
+        "BASE/photos",
+        12,
+        "2024/IMG_0002 (1).JPG"
+       ]
+      ]
+     ]
+    ],
+    "a": [
+     14,
+     3,
+     10,
+     11,
+     2,
+     0
+    ],
+    "r": {
+     "n": [
+      14,
+      3,
+      3,
+      11,
+      6,
+      6,
+      0,
+      7,
+      4,
+      0
+     ],
+     "issues": [
+      [
+       "BASE/photos/cut.jpg",
+       "GPS 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/iinf.heic",
+       "GPS 削除",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "エラー",
+       "E302",
+       [
+        "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+        "（考えられる原因）コピーや転送の途中で切れた",
+        "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+        "（考えられる原因）ディスクの不良"
+       ],
+       "元の場所（iPhone など）からもう一度コピーしてください。",
+       "CorruptImageError: HEIF のボックス長が不正です",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/壊れ,た.jpg",
+       "GPS 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/空.jpg",
+       "GPS 削除",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "エラー",
+       "E301",
+       [
+        "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+        "（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった",
+        "（考えられる原因）HEIF の連続画像など、対象外の種類だった"
+       ],
+       "このファイルは対象外です。必要なら別のソフトで変換してください。",
+       "UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ]
+     ],
+     "records": [
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_old.HEIC",
+       "BASE/photos/重複/IMG_0001_old.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_copy.HEIC",
+       "BASE/photos/重複/IMG_0001_copy.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/2024/IMG_0002 (1).JPG",
+       "BASE/photos/2024/重複/IMG_0002 (1).JPG",
+       "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+       "代表: BASE/photos/IMG_0002.JPG",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/cut.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/iinf.heic",
+       "",
+       "",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "E302"
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0001.HEIC",
+       "BASE/out/IMG_0001.HEIC",
+       "",
+       "GPS 削除（EXIF・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0002.JPG",
+       "BASE/out/IMG_0002.JPG",
+       "",
+       "GPS 削除（EXIF）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_3.PNG",
+       "BASE/out/IMG_3.PNG",
+       "",
+       "削除する情報なし（そのままコピー）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_10.PNG",
+       "BASE/out/IMG_10.PNG",
+       "",
+       "GPS 削除（EXIF（eXIf）・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/iptc.jpeg",
+       "BASE/out/iptc.jpeg",
+       "",
+       "GPS 削除（IPTC（地名））",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/壊れ,た.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/空.jpg",
+       "",
+       "",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "E301"
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/違う形式.jpg",
+       "BASE/out/違う形式.jpg",
+       "",
+       "GPS 削除（EXIF（埋め込みプロファイル））",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/2024/05/IMG_0100.JPG",
+       "BASE/out/2024/05/IMG_0100.JPG",
+       "",
+       "GPS 削除（EXIF）",
+       ""
+      ]
+     ],
+     "paths": [
+      "BASE/out",
+      "BASE/rep/photocleaner_処理結果_DATE_vm.csv",
+      "BASE/rep/photocleaner_なぜなぜ分析_DATE_vm.csv"
+     ]
+    }
+   },
+   "tree": {
+    "out/2024/05/IMG_0100.JPG": "565abbd32cd40d174e7670377dc028a86b8b1f680a9466eb651eef24a1628745",
+    "out/IMG_0001.HEIC": "018283d5015a501a45c2ff28fe6f9a6f43d0042e9099a3e0a8d02b2ebcf524cd",
+    "out/IMG_0002.JPG": "c99152ce0f5a64cb6ef661f9f62c57123be4029ff70c7cda4de3c1f662087503",
+    "out/IMG_10.PNG": "8d1b50f1b43cc2dbd60c47d73f84aba9a4fb29cf99db2faef44f7e92ac46ca17",
+    "out/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "out/iptc.jpeg": "314c5e500a2e1b4f4bd3a4a24b4f0846264ad6fad023c1e6ff65158ade512746",
+    "out/違う形式.jpg": "fa421dcd3849623e0f1baa4e28b2205fcfd19b17db3fa45dd615c1152e046d65",
+    "photos/._IMG_0001.HEIC": "27bb6bb1fbf145cf5451487362717652f12549725c249a5a084ecb6a398375c7",
+    "photos/2024/05/IMG_0100.JPG": "bf6775015c171745827249a744ef7ed0e25aaf02d61b787abbce9225e557a116",
+    "photos/2024/重複/IMG_0002 (1).JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_0001.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0002.JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_10.PNG": "d41bb4278f02d62760563f5594d1ecfde4de1adfc6310f9cf9ade59ca3027518",
+    "photos/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "photos/cut.jpg": "b6fa9429b7555e3f3b67d05734859dd07364b783c218d469881a0da2fdff6bbb",
+    "photos/iinf.heic": "28f78527212029061a04208006278083b1045aeb0b3d12a45fa8c3159ae7e98d",
+    "photos/iptc.jpeg": "bc895b34a018ca9199f2eaacfade256a1a68e421c93766fc3e151e60aac72759",
+    "photos/memo.txt": "9c225a950b92172f8c2afe8b682b7b86ce8f835578b546f9b8070cba309ad314",
+    "photos/壊れ,た.jpg": "03486510db2b8eccbcad09220a8e61dc178d97b210efa38da01bc76073fd1714",
+    "photos/空.jpg": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "photos/違う形式.jpg": "f56bd80f1bed19cadefefc5f379a2a43fc5b91acb1b866f6f9a28c363097d6ca",
+    "photos/重複/IMG_0001_copy.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/IMG_0001_old.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/x.jpg": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b"
+   },
+   "csv": {
+    "なぜなぜ分析": "﻿No,番号,発生日時,実行ID,段階,ファイル,エラーコード,分類,現象,なぜ1,なぜ2,なぜ3,なぜ4,なぜ5,対処の目安,真の原因（記入）,再発防止策（記入）,技術情報\r\n1,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/cut.jpg,E303,メタデータを安全に書き換えられない,GPS 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n2,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/iinf.heic,E302,画像が壊れている可能性,GPS 削除に失敗,画像が壊れている可能性があります（HEIF のボックス長が不正です）,（考えられる原因）コピーや転送の途中で切れた,（考えられる原因）保存したソフトが規格外の書き方をしていた,（考えられる原因）ディスクの不良,,元の場所（iPhone など）からもう一度コピーしてください。,,,CorruptImageError: HEIF のボックス長が不正です\r\n3,EVENT,TIME,RUN-process,GPS 削除,\"BASE/photos/壊れ,た.jpg\",E303,メタデータを安全に書き換えられない,GPS 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n4,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/空.jpg,E301,対応していない形式,GPS 削除に失敗,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）,（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった,（考えられる原因）HEIF の連続画像など、対象外の種類だった,,,このファイルは対象外です。必要なら別のソフトで変換してください。,,,UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\n",
+    "処理結果": "﻿実行ID,処理,結果,エラーコード,元ファイル,移動先・保存先,SHA-256,詳細\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_old.HEIC,BASE/photos/重複/IMG_0001_old.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_copy.HEIC,BASE/photos/重複/IMG_0001_copy.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/2024/IMG_0002 (1).JPG,BASE/photos/2024/重複/IMG_0002 (1).JPG,1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b,代表: BASE/photos/IMG_0002.JPG\r\nRUN-process,GPS 削除,失敗,E303,BASE/photos/cut.jpg,,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,GPS 削除,失敗,E302,BASE/photos/iinf.heic,,,画像が壊れている可能性があります（HEIF のボックス長が不正です）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0001.HEIC,BASE/out/IMG_0001.HEIC,,GPS 削除（EXIF・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0002.JPG,BASE/out/IMG_0002.JPG,,GPS 削除（EXIF）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_3.PNG,BASE/out/IMG_3.PNG,,削除する情報なし（そのままコピー）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_10.PNG,BASE/out/IMG_10.PNG,,GPS 削除（EXIF（eXIf）・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/iptc.jpeg,BASE/out/iptc.jpeg,,GPS 削除（IPTC（地名））\r\nRUN-process,GPS 削除,失敗,E303,\"BASE/photos/壊れ,た.jpg\",,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,GPS 削除,失敗,E301,BASE/photos/空.jpg,,,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\nRUN-process,GPS 削除,成功,,BASE/photos/違う形式.jpg,BASE/out/違う形式.jpg,,GPS 削除（EXIF（埋め込みプロファイル））\r\nRUN-process,GPS 削除,成功,,BASE/photos/2024/05/IMG_0100.JPG,BASE/out/2024/05/IMG_0100.JPG,,GPS 削除（EXIF）\r\n"
+   }
+  },
+  {
+   "options": [
+    true,
+    true,
+    true
+   ],
+   "answer": {
+    "calls": [
+     [
+      "scan",
+      0,
+      2,
+      "photos（1／2件目） 見つかった写真 0枚"
+     ],
+     [
+      "scan",
+      1,
+      2,
+      "無い.jpg（2／2件目） 見つかった写真 14枚"
+     ],
+     [
+      "scan",
+      2,
+      2,
+      "見つかった写真 14枚"
+     ],
+     [
+      "inspect",
+      0,
+      14,
+      "cut.jpg（1／14枚）"
+     ],
+     [
+      "inspect",
+      1,
+      14,
+      "iinf.heic（2／14枚）"
+     ],
+     [
+      "inspect",
+      2,
+      14,
+      "IMG_0001.HEIC（3／14枚）"
+     ],
+     [
+      "inspect",
+      3,
+      14,
+      "IMG_0001_copy.HEIC（4／14枚）"
+     ],
+     [
+      "inspect",
+      4,
+      14,
+      "IMG_0001_old.HEIC（5／14枚）"
+     ],
+     [
+      "inspect",
+      5,
+      14,
+      "IMG_0002.JPG（6／14枚）"
+     ],
+     [
+      "inspect",
+      6,
+      14,
+      "IMG_3.PNG（7／14枚）"
+     ],
+     [
+      "inspect",
+      7,
+      14,
+      "IMG_10.PNG（8／14枚）"
+     ],
+     [
+      "inspect",
+      8,
+      14,
+      "iptc.jpeg（9／14枚）"
+     ],
+     [
+      "inspect",
+      9,
+      14,
+      "壊れ,た.jpg（10／14枚）"
+     ],
+     [
+      "inspect",
+      10,
+      14,
+      "空.jpg（11／14枚）"
+     ],
+     [
+      "inspect",
+      11,
+      14,
+      "違う形式.jpg（12／14枚）"
+     ],
+     [
+      "inspect",
+      12,
+      14,
+      "IMG_0002 (1).JPG（13／14枚）"
+     ],
+     [
+      "inspect",
+      13,
+      14,
+      "IMG_0100.JPG（14／14枚）"
+     ],
+     [
+      "hash",
+      0,
+      6,
+      "IMG_0001.HEIC（1／6枚）"
+     ],
+     [
+      "hash",
+      1,
+      6,
+      "IMG_0001_copy.HEIC（2／6枚）"
+     ],
+     [
+      "hash",
+      2,
+      6,
+      "IMG_0001_old.HEIC（3／6枚）"
+     ],
+     [
+      "hash",
+      3,
+      6,
+      "IMG_0002.JPG（4／6枚）"
+     ],
+     [
+      "hash",
+      4,
+      6,
+      "IMG_0002 (1).JPG（5／6枚）"
+     ],
+     [
+      "move",
+      0,
+      3,
+      "IMG_0001_old.HEIC（1／3枚）"
+     ],
+     [
+      "move",
+      1,
+      3,
+      "IMG_0001_copy.HEIC（2／3枚）"
+     ],
+     [
+      "move",
+      2,
+      3,
+      "IMG_0002 (1).JPG（3／3枚）"
+     ],
+     [
+      "clean",
+      0,
+      11,
+      "cut.jpg（1／11枚）"
+     ],
+     [
+      "clean",
+      1,
+      11,
+      "iinf.heic（2／11枚）"
+     ],
+     [
+      "clean",
+      2,
+      11,
+      "IMG_0001.HEIC（3／11枚）"
+     ],
+     [
+      "clean",
+      3,
+      11,
+      "IMG_0002.JPG（4／11枚）"
+     ],
+     [
+      "clean",
+      4,
+      11,
+      "IMG_3.PNG（5／11枚）"
+     ],
+     [
+      "clean",
+      5,
+      11,
+      "IMG_10.PNG（6／11枚）"
+     ],
+     [
+      "clean",
+      6,
+      11,
+      "iptc.jpeg（7／11枚）"
+     ],
+     [
+      "clean",
+      7,
+      11,
+      "壊れ,た.jpg（8／11枚）"
+     ],
+     [
+      "clean",
+      8,
+      11,
+      "空.jpg（9／11枚）"
+     ],
+     [
+      "clean",
+      9,
+      11,
+      "違う形式.jpg（10／11枚）"
+     ],
+     [
+      "clean",
+      10,
+      11,
+      "IMG_0100.JPG（11／11枚）"
+     ]
+    ],
+    "space": 10075,
+    "files": [
+     [
+      "BASE/photos/cut.jpg",
+      1157,
+      1700000000.0,
+      "BASE/photos",
+      0,
+      "cut.jpg"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      1103,
+      1700000000.0,
+      "BASE/photos",
+      1,
+      "iinf.heic"
+     ],
+     [
+      "BASE/photos/IMG_0001.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      2,
+      "IMG_0001.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_copy.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      3,
+      "IMG_0001_copy.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_old.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      4,
+      "IMG_0001_old.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0002.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      5,
+      "IMG_0002.JPG"
+     ],
+     [
+      "BASE/photos/IMG_3.PNG",
+      155,
+      1700000000.0,
+      "BASE/photos",
+      6,
+      "IMG_3.PNG"
+     ],
+     [
+      "BASE/photos/IMG_10.PNG",
+      1207,
+      1700000000.0,
+      "BASE/photos",
+      7,
+      "IMG_10.PNG"
+     ],
+     [
+      "BASE/photos/iptc.jpeg",
+      687,
+      1700000000.0,
+      "BASE/photos",
+      8,
+      "iptc.jpeg"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      1282,
+      1700000000.0,
+      "BASE/photos",
+      9,
+      "壊れ,た.jpg"
+     ],
+     [
+      "BASE/photos/空.jpg",
+      0,
+      1700000000.0,
+      "BASE/photos",
+      10,
+      "空.jpg"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      533,
+      1700000000.0,
+      "BASE/photos",
+      11,
+      "違う形式.jpg"
+     ],
+     [
+      "BASE/photos/2024/IMG_0002 (1).JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      12,
+      "2024/IMG_0002 (1).JPG"
+     ],
+     [
+      "BASE/photos/2024/05/IMG_0100.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      13,
+      "2024/05/IMG_0100.JPG"
+     ]
+    ],
+    "a_issues": [
+     [
+      "BASE/photos/._IMG_0001.HEIC",
+      "読み込み",
+      "macOS の付随ファイルのため対象外です",
+      "対象外",
+      "S002",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/memo.txt",
+      "読み込み",
+      "対応していない形式のため対象外です",
+      "対象外",
+      "S001",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/空.jpg",
+      "読み込み",
+      "ファイルが空（0 バイト）です",
+      "警告",
+      "W303",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/無い.jpg",
+      "読み込み",
+      "ファイルが見つかりません",
+      "エラー",
+      "E103",
+      [
+       "ファイルが見つかりません（errno 2・ファイル・フォルダが見つかりません）",
+       "（考えられる原因）読み込みの後に、ファイルが移動・削除・名前変更された",
+       "（考えられる原因）外付けドライブやネットワークが切断された"
+      ],
+      "ファイルの場所を確認して、もう一度読み込んでください。",
+      "FileNotFoundError: [Errno 2] ファイル・フォルダが見つかりません: 'BASE/無い.jpg'",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/cut.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      "読み込み",
+      "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+      "エラー",
+      "E302",
+      [
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "（考えられる原因）コピーや転送の途中で切れた",
+       "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+       "（考えられる原因）ディスクの不良"
+      ],
+      "元の場所（iPhone など）からもう一度コピーしてください。",
+      "CorruptImageError: HEIF のボックス長が不正です",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      "読み込み",
+      "拡張子と中身の形式が異なります（中身は PNG）",
+      "警告",
+      "W301",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ]
+    ],
+    "groups": [
+     [
+      "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+      2237,
+      [
+       "BASE/photos/IMG_0001.HEIC",
+       2237,
+       1700000000.0,
+       "BASE/photos",
+       2,
+       "IMG_0001.HEIC"
+      ],
+      [
+       [
+        "BASE/photos/IMG_0001_old.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        4,
+        "IMG_0001_old.HEIC"
+       ],
+       [
+        "BASE/photos/IMG_0001_copy.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        3,
+        "IMG_0001_copy.HEIC"
+       ]
+      ]
+     ],
+     [
+      "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+      857,
+      [
+       "BASE/photos/IMG_0002.JPG",
+       857,
+       1700000000.0,
+       "BASE/photos",
+       5,
+       "IMG_0002.JPG"
+      ],
+      [
+       [
+        "BASE/photos/2024/IMG_0002 (1).JPG",
+        857,
+        1700000000.0,
+        "BASE/photos",
+        12,
+        "2024/IMG_0002 (1).JPG"
+       ]
+      ]
+     ]
+    ],
+    "a": [
+     14,
+     3,
+     10,
+     11,
+     2,
+     0
+    ],
+    "r": {
+     "n": [
+      14,
+      3,
+      3,
+      11,
+      5,
+      5,
+      5,
+      6,
+      5,
+      0
+     ],
+     "issues": [
+      [
+       "BASE/photos/cut.jpg",
+       "EXIF 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "EXIF 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/iinf.heic",
+       "EXIF 削除",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "エラー",
+       "E302",
+       [
+        "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+        "（考えられる原因）コピーや転送の途中で切れた",
+        "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+        "（考えられる原因）ディスクの不良"
+       ],
+       "元の場所（iPhone など）からもう一度コピーしてください。",
+       "CorruptImageError: HEIF のボックス長が不正です",
+       "RUN-process",
+       "EXIF 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/壊れ,た.jpg",
+       "EXIF 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "EXIF 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/空.jpg",
+       "EXIF 削除",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "エラー",
+       "E301",
+       [
+        "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+        "（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった",
+        "（考えられる原因）HEIF の連続画像など、対象外の種類だった"
+       ],
+       "このファイルは対象外です。必要なら別のソフトで変換してください。",
+       "UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "RUN-process",
+       "EXIF 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/違う形式.jpg",
+       "EXIF 削除",
+       "写真の向きの情報が変わってしまいました（中止）",
+       "エラー",
+       "E304",
+       [
+        "写真の向きの情報が変わってしまいました（中止）",
+        "（考えられる原因）書き換え後の確認で、GPS が残っている・GPS 以外の情報が変わる、などを見つけた"
+       ],
+       "写真は保存していません。ファイルの構造が特殊な可能性があります。ログを添えて相談してください。",
+       "VerificationError: 写真の向きの情報が変わってしまいました（中止）",
+       "RUN-process",
+       "EXIF 削除に失敗",
+       "EVENT"
+      ]
+     ],
+     "records": [
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_old.HEIC",
+       "BASE/photos/重複/IMG_0001_old.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_copy.HEIC",
+       "BASE/photos/重複/IMG_0001_copy.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/2024/IMG_0002 (1).JPG",
+       "BASE/photos/2024/重複/IMG_0002 (1).JPG",
+       "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+       "代表: BASE/photos/IMG_0002.JPG",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "失敗",
+       "BASE/photos/cut.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "EXIF 削除",
+       "失敗",
+       "BASE/photos/iinf.heic",
+       "",
+       "",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "E302"
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/IMG_0001.HEIC",
+       "BASE/out/IMG_0001.HEIC",
+       "",
+       "GPS 削除（EXIF・XMP） / EXIF 削除",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/IMG_0002.JPG",
+       "BASE/out/IMG_0002.JPG",
+       "",
+       "GPS 削除（EXIF） / EXIF 削除",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/IMG_3.PNG",
+       "BASE/out/IMG_3.PNG",
+       "",
+       "削除する情報なし（そのままコピー）",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/IMG_10.PNG",
+       "BASE/out/IMG_10.PNG",
+       "",
+       "GPS 削除（EXIF（eXIf）・XMP） / EXIF 削除",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/iptc.jpeg",
+       "BASE/out/iptc.jpeg",
+       "",
+       "GPS 削除（IPTC（地名）） / EXIF 削除",
+       ""
+      ],
+      [
+       "EXIF 削除",
+       "失敗",
+       "BASE/photos/壊れ,た.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "EXIF 削除",
+       "失敗",
+       "BASE/photos/空.jpg",
+       "",
+       "",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "E301"
+      ],
+      [
+       "EXIF 削除",
+       "失敗",
+       "BASE/photos/違う形式.jpg",
+       "",
+       "",
+       "写真の向きの情報が変わってしまいました（中止）",
+       "E304"
+      ],
+      [
+       "EXIF 削除",
+       "成功",
+       "BASE/photos/2024/05/IMG_0100.JPG",
+       "BASE/out/2024/05/IMG_0100.JPG",
+       "",
+       "GPS 削除（EXIF） / EXIF 削除",
+       ""
+      ]
+     ],
+     "paths": [
+      "BASE/out",
+      "BASE/rep/photocleaner_処理結果_DATE_vm.csv",
+      "BASE/rep/photocleaner_なぜなぜ分析_DATE_vm.csv"
+     ]
+    }
+   },
+   "tree": {
+    "out/2024/05/IMG_0100.JPG": "f366c4f6d69b80b7c2176a9fb9d47f59c4482b3aa78a9e038ac35cab6ef22036",
+    "out/IMG_0001.HEIC": "ed14186799f02c4ece66e801f380c5b5de8152d80d23c35e479d64df5e758fa3",
+    "out/IMG_0002.JPG": "a310bd3ecc586bf2e3cc2155745bf0bb261c9454e1da24e72b0ab56e942026f2",
+    "out/IMG_10.PNG": "141fd47372e11cb20d56f30315d3539258fe6387945ab1eec2bd25033450b927",
+    "out/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "out/iptc.jpeg": "1e831baf9f39efefff9b624bcb202e1371834de7e2c9ebc3d80fb7bc654e7001",
+    "photos/._IMG_0001.HEIC": "27bb6bb1fbf145cf5451487362717652f12549725c249a5a084ecb6a398375c7",
+    "photos/2024/05/IMG_0100.JPG": "bf6775015c171745827249a744ef7ed0e25aaf02d61b787abbce9225e557a116",
+    "photos/2024/重複/IMG_0002 (1).JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_0001.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0002.JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_10.PNG": "d41bb4278f02d62760563f5594d1ecfde4de1adfc6310f9cf9ade59ca3027518",
+    "photos/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "photos/cut.jpg": "b6fa9429b7555e3f3b67d05734859dd07364b783c218d469881a0da2fdff6bbb",
+    "photos/iinf.heic": "28f78527212029061a04208006278083b1045aeb0b3d12a45fa8c3159ae7e98d",
+    "photos/iptc.jpeg": "bc895b34a018ca9199f2eaacfade256a1a68e421c93766fc3e151e60aac72759",
+    "photos/memo.txt": "9c225a950b92172f8c2afe8b682b7b86ce8f835578b546f9b8070cba309ad314",
+    "photos/壊れ,た.jpg": "03486510db2b8eccbcad09220a8e61dc178d97b210efa38da01bc76073fd1714",
+    "photos/空.jpg": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "photos/違う形式.jpg": "f56bd80f1bed19cadefefc5f379a2a43fc5b91acb1b866f6f9a28c363097d6ca",
+    "photos/重複/IMG_0001_copy.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/IMG_0001_old.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/x.jpg": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b"
+   },
+   "csv": {
+    "なぜなぜ分析": "﻿No,番号,発生日時,実行ID,段階,ファイル,エラーコード,分類,現象,なぜ1,なぜ2,なぜ3,なぜ4,なぜ5,対処の目安,真の原因（記入）,再発防止策（記入）,技術情報\r\n1,EVENT,TIME,RUN-process,EXIF 削除,BASE/photos/cut.jpg,E303,メタデータを安全に書き換えられない,EXIF 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n2,EVENT,TIME,RUN-process,EXIF 削除,BASE/photos/iinf.heic,E302,画像が壊れている可能性,EXIF 削除に失敗,画像が壊れている可能性があります（HEIF のボックス長が不正です）,（考えられる原因）コピーや転送の途中で切れた,（考えられる原因）保存したソフトが規格外の書き方をしていた,（考えられる原因）ディスクの不良,,元の場所（iPhone など）からもう一度コピーしてください。,,,CorruptImageError: HEIF のボックス長が不正です\r\n3,EVENT,TIME,RUN-process,EXIF 削除,\"BASE/photos/壊れ,た.jpg\",E303,メタデータを安全に書き換えられない,EXIF 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n4,EVENT,TIME,RUN-process,EXIF 削除,BASE/photos/空.jpg,E301,対応していない形式,EXIF 削除に失敗,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）,（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった,（考えられる原因）HEIF の連続画像など、対象外の種類だった,,,このファイルは対象外です。必要なら別のソフトで変換してください。,,,UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\n5,EVENT,TIME,RUN-process,EXIF 削除,BASE/photos/違う形式.jpg,E304,処理後の検証に失敗,EXIF 削除に失敗,写真の向きの情報が変わってしまいました（中止）,（考えられる原因）書き換え後の確認で、GPS が残っている・GPS 以外の情報が変わる、などを見つけた,,,,写真は保存していません。ファイルの構造が特殊な可能性があります。ログを添えて相談してください。,,,VerificationError: 写真の向きの情報が変わってしまいました（中止）\r\n",
+    "処理結果": "﻿実行ID,処理,結果,エラーコード,元ファイル,移動先・保存先,SHA-256,詳細\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_old.HEIC,BASE/photos/重複/IMG_0001_old.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_copy.HEIC,BASE/photos/重複/IMG_0001_copy.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/2024/IMG_0002 (1).JPG,BASE/photos/2024/重複/IMG_0002 (1).JPG,1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b,代表: BASE/photos/IMG_0002.JPG\r\nRUN-process,EXIF 削除,失敗,E303,BASE/photos/cut.jpg,,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,EXIF 削除,失敗,E302,BASE/photos/iinf.heic,,,画像が壊れている可能性があります（HEIF のボックス長が不正です）\r\nRUN-process,EXIF 削除,成功,,BASE/photos/IMG_0001.HEIC,BASE/out/IMG_0001.HEIC,,GPS 削除（EXIF・XMP） / EXIF 削除\r\nRUN-process,EXIF 削除,成功,,BASE/photos/IMG_0002.JPG,BASE/out/IMG_0002.JPG,,GPS 削除（EXIF） / EXIF 削除\r\nRUN-process,EXIF 削除,成功,,BASE/photos/IMG_3.PNG,BASE/out/IMG_3.PNG,,削除する情報なし（そのままコピー）\r\nRUN-process,EXIF 削除,成功,,BASE/photos/IMG_10.PNG,BASE/out/IMG_10.PNG,,GPS 削除（EXIF（eXIf）・XMP） / EXIF 削除\r\nRUN-process,EXIF 削除,成功,,BASE/photos/iptc.jpeg,BASE/out/iptc.jpeg,,GPS 削除（IPTC（地名）） / EXIF 削除\r\nRUN-process,EXIF 削除,失敗,E303,\"BASE/photos/壊れ,た.jpg\",,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,EXIF 削除,失敗,E301,BASE/photos/空.jpg,,,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\nRUN-process,EXIF 削除,失敗,E304,BASE/photos/違う形式.jpg,,,写真の向きの情報が変わってしまいました（中止）\r\nRUN-process,EXIF 削除,成功,,BASE/photos/2024/05/IMG_0100.JPG,BASE/out/2024/05/IMG_0100.JPG,,GPS 削除（EXIF） / EXIF 削除\r\n"
+   }
+  },
+  {
+   "options": [
+    false,
+    true,
+    false
+   ],
+   "answer": {
+    "calls": [
+     [
+      "scan",
+      0,
+      2,
+      "photos（1／2件目） 見つかった写真 0枚"
+     ],
+     [
+      "scan",
+      1,
+      2,
+      "無い.jpg（2／2件目） 見つかった写真 14枚"
+     ],
+     [
+      "scan",
+      2,
+      2,
+      "見つかった写真 14枚"
+     ],
+     [
+      "inspect",
+      0,
+      14,
+      "cut.jpg（1／14枚）"
+     ],
+     [
+      "inspect",
+      1,
+      14,
+      "iinf.heic（2／14枚）"
+     ],
+     [
+      "inspect",
+      2,
+      14,
+      "IMG_0001.HEIC（3／14枚）"
+     ],
+     [
+      "inspect",
+      3,
+      14,
+      "IMG_0001_copy.HEIC（4／14枚）"
+     ],
+     [
+      "inspect",
+      4,
+      14,
+      "IMG_0001_old.HEIC（5／14枚）"
+     ],
+     [
+      "inspect",
+      5,
+      14,
+      "IMG_0002.JPG（6／14枚）"
+     ],
+     [
+      "inspect",
+      6,
+      14,
+      "IMG_3.PNG（7／14枚）"
+     ],
+     [
+      "inspect",
+      7,
+      14,
+      "IMG_10.PNG（8／14枚）"
+     ],
+     [
+      "inspect",
+      8,
+      14,
+      "iptc.jpeg（9／14枚）"
+     ],
+     [
+      "inspect",
+      9,
+      14,
+      "壊れ,た.jpg（10／14枚）"
+     ],
+     [
+      "inspect",
+      10,
+      14,
+      "空.jpg（11／14枚）"
+     ],
+     [
+      "inspect",
+      11,
+      14,
+      "違う形式.jpg（12／14枚）"
+     ],
+     [
+      "inspect",
+      12,
+      14,
+      "IMG_0002 (1).JPG（13／14枚）"
+     ],
+     [
+      "inspect",
+      13,
+      14,
+      "IMG_0100.JPG（14／14枚）"
+     ],
+     [
+      "hash",
+      0,
+      6,
+      "IMG_0001.HEIC（1／6枚）"
+     ],
+     [
+      "hash",
+      1,
+      6,
+      "IMG_0001_copy.HEIC（2／6枚）"
+     ],
+     [
+      "hash",
+      2,
+      6,
+      "IMG_0001_old.HEIC（3／6枚）"
+     ],
+     [
+      "hash",
+      3,
+      6,
+      "IMG_0002.JPG（4／6枚）"
+     ],
+     [
+      "hash",
+      4,
+      6,
+      "IMG_0002 (1).JPG（5／6枚）"
+     ],
+     [
+      "clean",
+      0,
+      14,
+      "cut.jpg（1／14枚）"
+     ],
+     [
+      "clean",
+      1,
+      14,
+      "iinf.heic（2／14枚）"
+     ],
+     [
+      "clean",
+      2,
+      14,
+      "IMG_0001.HEIC（3／14枚）"
+     ],
+     [
+      "clean",
+      3,
+      14,
+      "IMG_0001_copy.HEIC（4／14枚）"
+     ],
+     [
+      "clean",
+      4,
+      14,
+      "IMG_0001_old.HEIC（5／14枚）"
+     ],
+     [
+      "clean",
+      5,
+      14,
+      "IMG_0002.JPG（6／14枚）"
+     ],
+     [
+      "clean",
+      6,
+      14,
+      "IMG_3.PNG（7／14枚）"
+     ],
+     [
+      "clean",
+      7,
+      14,
+      "IMG_10.PNG（8／14枚）"
+     ],
+     [
+      "clean",
+      8,
+      14,
+      "iptc.jpeg（9／14枚）"
+     ],
+     [
+      "clean",
+      9,
+      14,
+      "壊れ,た.jpg（10／14枚）"
+     ],
+     [
+      "clean",
+      10,
+      14,
+      "空.jpg（11／14枚）"
+     ],
+     [
+      "clean",
+      11,
+      14,
+      "違う形式.jpg（12／14枚）"
+     ],
+     [
+      "clean",
+      12,
+      14,
+      "IMG_0002 (1).JPG（13／14枚）"
+     ],
+     [
+      "clean",
+      13,
+      14,
+      "IMG_0100.JPG（14／14枚）"
+     ]
+    ],
+    "space": 15406,
+    "files": [
+     [
+      "BASE/photos/cut.jpg",
+      1157,
+      1700000000.0,
+      "BASE/photos",
+      0,
+      "cut.jpg"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      1103,
+      1700000000.0,
+      "BASE/photos",
+      1,
+      "iinf.heic"
+     ],
+     [
+      "BASE/photos/IMG_0001.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      2,
+      "IMG_0001.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_copy.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      3,
+      "IMG_0001_copy.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_old.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      4,
+      "IMG_0001_old.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0002.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      5,
+      "IMG_0002.JPG"
+     ],
+     [
+      "BASE/photos/IMG_3.PNG",
+      155,
+      1700000000.0,
+      "BASE/photos",
+      6,
+      "IMG_3.PNG"
+     ],
+     [
+      "BASE/photos/IMG_10.PNG",
+      1207,
+      1700000000.0,
+      "BASE/photos",
+      7,
+      "IMG_10.PNG"
+     ],
+     [
+      "BASE/photos/iptc.jpeg",
+      687,
+      1700000000.0,
+      "BASE/photos",
+      8,
+      "iptc.jpeg"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      1282,
+      1700000000.0,
+      "BASE/photos",
+      9,
+      "壊れ,た.jpg"
+     ],
+     [
+      "BASE/photos/空.jpg",
+      0,
+      1700000000.0,
+      "BASE/photos",
+      10,
+      "空.jpg"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      533,
+      1700000000.0,
+      "BASE/photos",
+      11,
+      "違う形式.jpg"
+     ],
+     [
+      "BASE/photos/2024/IMG_0002 (1).JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      12,
+      "2024/IMG_0002 (1).JPG"
+     ],
+     [
+      "BASE/photos/2024/05/IMG_0100.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      13,
+      "2024/05/IMG_0100.JPG"
+     ]
+    ],
+    "a_issues": [
+     [
+      "BASE/photos/._IMG_0001.HEIC",
+      "読み込み",
+      "macOS の付随ファイルのため対象外です",
+      "対象外",
+      "S002",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/memo.txt",
+      "読み込み",
+      "対応していない形式のため対象外です",
+      "対象外",
+      "S001",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/空.jpg",
+      "読み込み",
+      "ファイルが空（0 バイト）です",
+      "警告",
+      "W303",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/無い.jpg",
+      "読み込み",
+      "ファイルが見つかりません",
+      "エラー",
+      "E103",
+      [
+       "ファイルが見つかりません（errno 2・ファイル・フォルダが見つかりません）",
+       "（考えられる原因）読み込みの後に、ファイルが移動・削除・名前変更された",
+       "（考えられる原因）外付けドライブやネットワークが切断された"
+      ],
+      "ファイルの場所を確認して、もう一度読み込んでください。",
+      "FileNotFoundError: [Errno 2] ファイル・フォルダが見つかりません: 'BASE/無い.jpg'",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/cut.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      "読み込み",
+      "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+      "エラー",
+      "E302",
+      [
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "（考えられる原因）コピーや転送の途中で切れた",
+       "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+       "（考えられる原因）ディスクの不良"
+      ],
+      "元の場所（iPhone など）からもう一度コピーしてください。",
+      "CorruptImageError: HEIF のボックス長が不正です",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      "読み込み",
+      "拡張子と中身の形式が異なります（中身は PNG）",
+      "警告",
+      "W301",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ]
+    ],
+    "groups": [
+     [
+      "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+      2237,
+      [
+       "BASE/photos/IMG_0001.HEIC",
+       2237,
+       1700000000.0,
+       "BASE/photos",
+       2,
+       "IMG_0001.HEIC"
+      ],
+      [
+       [
+        "BASE/photos/IMG_0001_old.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        4,
+        "IMG_0001_old.HEIC"
+       ],
+       [
+        "BASE/photos/IMG_0001_copy.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        3,
+        "IMG_0001_copy.HEIC"
+       ]
+      ]
+     ],
+     [
+      "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+      857,
+      [
+       "BASE/photos/IMG_0002.JPG",
+       857,
+       1700000000.0,
+       "BASE/photos",
+       5,
+       "IMG_0002.JPG"
+      ],
+      [
+       [
+        "BASE/photos/2024/IMG_0002 (1).JPG",
+        857,
+        1700000000.0,
+        "BASE/photos",
+        12,
+        "2024/IMG_0002 (1).JPG"
+       ]
+      ]
+     ]
+    ],
+    "a": [
+     14,
+     3,
+     10,
+     11,
+     2,
+     0
+    ],
+    "r": {
+     "n": [
+      14,
+      3,
+      0,
+      14,
+      9,
+      9,
+      0,
+      10,
+      4,
+      0
+     ],
+     "issues": [
+      [
+       "BASE/photos/cut.jpg",
+       "GPS 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/iinf.heic",
+       "GPS 削除",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "エラー",
+       "E302",
+       [
+        "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+        "（考えられる原因）コピーや転送の途中で切れた",
+        "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+        "（考えられる原因）ディスクの不良"
+       ],
+       "元の場所（iPhone など）からもう一度コピーしてください。",
+       "CorruptImageError: HEIF のボックス長が不正です",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/壊れ,た.jpg",
+       "GPS 削除",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "エラー",
+       "E303",
+       [
+        "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+        "（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた"
+       ],
+       "写真は変更していません。このファイルの GPS は別の方法で確認してください。",
+       "MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ],
+      [
+       "BASE/photos/空.jpg",
+       "GPS 削除",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "エラー",
+       "E301",
+       [
+        "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+        "（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった",
+        "（考えられる原因）HEIF の連続画像など、対象外の種類だった"
+       ],
+       "このファイルは対象外です。必要なら別のソフトで変換してください。",
+       "UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "RUN-process",
+       "GPS 削除に失敗",
+       "EVENT"
+      ]
+     ],
+     "records": [
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/cut.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/iinf.heic",
+       "",
+       "",
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "E302"
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0001.HEIC",
+       "BASE/out/IMG_0001.HEIC",
+       "",
+       "GPS 削除（EXIF・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0001_copy.HEIC",
+       "BASE/out/IMG_0001_copy.HEIC",
+       "",
+       "GPS 削除（EXIF・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0001_old.HEIC",
+       "BASE/out/IMG_0001_old.HEIC",
+       "",
+       "GPS 削除（EXIF・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_0002.JPG",
+       "BASE/out/IMG_0002.JPG",
+       "",
+       "GPS 削除（EXIF）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_3.PNG",
+       "BASE/out/IMG_3.PNG",
+       "",
+       "削除する情報なし（そのままコピー）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/IMG_10.PNG",
+       "BASE/out/IMG_10.PNG",
+       "",
+       "GPS 削除（EXIF（eXIf）・XMP）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/iptc.jpeg",
+       "BASE/out/iptc.jpeg",
+       "",
+       "GPS 削除（IPTC（地名））",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/壊れ,た.jpg",
+       "",
+       "",
+       "確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））",
+       "E303"
+      ],
+      [
+       "GPS 削除",
+       "失敗",
+       "BASE/photos/空.jpg",
+       "",
+       "",
+       "対応していない形式です（中身が JPEG / HEIC / PNG ではありません）",
+       "E301"
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/違う形式.jpg",
+       "BASE/out/違う形式.jpg",
+       "",
+       "GPS 削除（EXIF（埋め込みプロファイル））",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/2024/IMG_0002 (1).JPG",
+       "BASE/out/2024/IMG_0002 (1).JPG",
+       "",
+       "GPS 削除（EXIF）",
+       ""
+      ],
+      [
+       "GPS 削除",
+       "成功",
+       "BASE/photos/2024/05/IMG_0100.JPG",
+       "BASE/out/2024/05/IMG_0100.JPG",
+       "",
+       "GPS 削除（EXIF）",
+       ""
+      ]
+     ],
+     "paths": [
+      "BASE/out",
+      "BASE/rep/photocleaner_処理結果_DATE_vm.csv",
+      "BASE/rep/photocleaner_なぜなぜ分析_DATE_vm.csv"
+     ]
+    }
+   },
+   "tree": {
+    "out/2024/05/IMG_0100.JPG": "565abbd32cd40d174e7670377dc028a86b8b1f680a9466eb651eef24a1628745",
+    "out/2024/IMG_0002 (1).JPG": "c99152ce0f5a64cb6ef661f9f62c57123be4029ff70c7cda4de3c1f662087503",
+    "out/IMG_0001.HEIC": "018283d5015a501a45c2ff28fe6f9a6f43d0042e9099a3e0a8d02b2ebcf524cd",
+    "out/IMG_0001_copy.HEIC": "018283d5015a501a45c2ff28fe6f9a6f43d0042e9099a3e0a8d02b2ebcf524cd",
+    "out/IMG_0001_old.HEIC": "018283d5015a501a45c2ff28fe6f9a6f43d0042e9099a3e0a8d02b2ebcf524cd",
+    "out/IMG_0002.JPG": "c99152ce0f5a64cb6ef661f9f62c57123be4029ff70c7cda4de3c1f662087503",
+    "out/IMG_10.PNG": "8d1b50f1b43cc2dbd60c47d73f84aba9a4fb29cf99db2faef44f7e92ac46ca17",
+    "out/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "out/iptc.jpeg": "314c5e500a2e1b4f4bd3a4a24b4f0846264ad6fad023c1e6ff65158ade512746",
+    "out/違う形式.jpg": "fa421dcd3849623e0f1baa4e28b2205fcfd19b17db3fa45dd615c1152e046d65",
+    "photos/._IMG_0001.HEIC": "27bb6bb1fbf145cf5451487362717652f12549725c249a5a084ecb6a398375c7",
+    "photos/2024/05/IMG_0100.JPG": "bf6775015c171745827249a744ef7ed0e25aaf02d61b787abbce9225e557a116",
+    "photos/2024/IMG_0002 (1).JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_0001.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0001_copy.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0001_old.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0002.JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_10.PNG": "d41bb4278f02d62760563f5594d1ecfde4de1adfc6310f9cf9ade59ca3027518",
+    "photos/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "photos/cut.jpg": "b6fa9429b7555e3f3b67d05734859dd07364b783c218d469881a0da2fdff6bbb",
+    "photos/iinf.heic": "28f78527212029061a04208006278083b1045aeb0b3d12a45fa8c3159ae7e98d",
+    "photos/iptc.jpeg": "bc895b34a018ca9199f2eaacfade256a1a68e421c93766fc3e151e60aac72759",
+    "photos/memo.txt": "9c225a950b92172f8c2afe8b682b7b86ce8f835578b546f9b8070cba309ad314",
+    "photos/壊れ,た.jpg": "03486510db2b8eccbcad09220a8e61dc178d97b210efa38da01bc76073fd1714",
+    "photos/空.jpg": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "photos/違う形式.jpg": "f56bd80f1bed19cadefefc5f379a2a43fc5b91acb1b866f6f9a28c363097d6ca",
+    "photos/重複/x.jpg": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b"
+   },
+   "csv": {
+    "なぜなぜ分析": "﻿No,番号,発生日時,実行ID,段階,ファイル,エラーコード,分類,現象,なぜ1,なぜ2,なぜ3,なぜ4,なぜ5,対処の目安,真の原因（記入）,再発防止策（記入）,技術情報\r\n1,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/cut.jpg,E303,メタデータを安全に書き換えられない,GPS 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n2,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/iinf.heic,E302,画像が壊れている可能性,GPS 削除に失敗,画像が壊れている可能性があります（HEIF のボックス長が不正です）,（考えられる原因）コピーや転送の途中で切れた,（考えられる原因）保存したソフトが規格外の書き方をしていた,（考えられる原因）ディスクの不良,,元の場所（iPhone など）からもう一度コピーしてください。,,,CorruptImageError: HEIF のボックス長が不正です\r\n3,EVENT,TIME,RUN-process,GPS 削除,\"BASE/photos/壊れ,た.jpg\",E303,メタデータを安全に書き換えられない,GPS 削除に失敗,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））,（考えられる原因）中身を確認できないメタデータ（壊れた埋め込み画像など）が含まれていた,,,,写真は変更していません。このファイルの GPS は別の方法で確認してください。,,,MetadataWriteError: 確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\n4,EVENT,TIME,RUN-process,GPS 削除,BASE/photos/空.jpg,E301,対応していない形式,GPS 削除に失敗,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）,（考えられる原因）拡張子は写真だが、中身が JPEG / HEIC / PNG ではなかった,（考えられる原因）HEIF の連続画像など、対象外の種類だった,,,このファイルは対象外です。必要なら別のソフトで変換してください。,,,UnsupportedFormatError: 対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\n",
+    "処理結果": "﻿実行ID,処理,結果,エラーコード,元ファイル,移動先・保存先,SHA-256,詳細\r\nRUN-process,GPS 削除,失敗,E303,BASE/photos/cut.jpg,,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,GPS 削除,失敗,E302,BASE/photos/iinf.heic,,,画像が壊れている可能性があります（HEIF のボックス長が不正です）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0001.HEIC,BASE/out/IMG_0001.HEIC,,GPS 削除（EXIF・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0001_copy.HEIC,BASE/out/IMG_0001_copy.HEIC,,GPS 削除（EXIF・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0001_old.HEIC,BASE/out/IMG_0001_old.HEIC,,GPS 削除（EXIF・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_0002.JPG,BASE/out/IMG_0002.JPG,,GPS 削除（EXIF）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_3.PNG,BASE/out/IMG_3.PNG,,削除する情報なし（そのままコピー）\r\nRUN-process,GPS 削除,成功,,BASE/photos/IMG_10.PNG,BASE/out/IMG_10.PNG,,GPS 削除（EXIF（eXIf）・XMP）\r\nRUN-process,GPS 削除,成功,,BASE/photos/iptc.jpeg,BASE/out/iptc.jpeg,,GPS 削除（IPTC（地名））\r\nRUN-process,GPS 削除,失敗,E303,\"BASE/photos/壊れ,た.jpg\",,,確認できないメタデータがあるため、安全に処理できません（埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性））\r\nRUN-process,GPS 削除,失敗,E301,BASE/photos/空.jpg,,,対応していない形式です（中身が JPEG / HEIC / PNG ではありません）\r\nRUN-process,GPS 削除,成功,,BASE/photos/違う形式.jpg,BASE/out/違う形式.jpg,,GPS 削除（EXIF（埋め込みプロファイル））\r\nRUN-process,GPS 削除,成功,,BASE/photos/2024/IMG_0002 (1).JPG,BASE/out/2024/IMG_0002 (1).JPG,,GPS 削除（EXIF）\r\nRUN-process,GPS 削除,成功,,BASE/photos/2024/05/IMG_0100.JPG,BASE/out/2024/05/IMG_0100.JPG,,GPS 削除（EXIF）\r\n"
+   }
+  },
+  {
+   "options": [
+    true,
+    false,
+    false
+   ],
+   "answer": {
+    "calls": [
+     [
+      "scan",
+      0,
+      2,
+      "photos（1／2件目） 見つかった写真 0枚"
+     ],
+     [
+      "scan",
+      1,
+      2,
+      "無い.jpg（2／2件目） 見つかった写真 14枚"
+     ],
+     [
+      "scan",
+      2,
+      2,
+      "見つかった写真 14枚"
+     ],
+     [
+      "inspect",
+      0,
+      14,
+      "cut.jpg（1／14枚）"
+     ],
+     [
+      "inspect",
+      1,
+      14,
+      "iinf.heic（2／14枚）"
+     ],
+     [
+      "inspect",
+      2,
+      14,
+      "IMG_0001.HEIC（3／14枚）"
+     ],
+     [
+      "inspect",
+      3,
+      14,
+      "IMG_0001_copy.HEIC（4／14枚）"
+     ],
+     [
+      "inspect",
+      4,
+      14,
+      "IMG_0001_old.HEIC（5／14枚）"
+     ],
+     [
+      "inspect",
+      5,
+      14,
+      "IMG_0002.JPG（6／14枚）"
+     ],
+     [
+      "inspect",
+      6,
+      14,
+      "IMG_3.PNG（7／14枚）"
+     ],
+     [
+      "inspect",
+      7,
+      14,
+      "IMG_10.PNG（8／14枚）"
+     ],
+     [
+      "inspect",
+      8,
+      14,
+      "iptc.jpeg（9／14枚）"
+     ],
+     [
+      "inspect",
+      9,
+      14,
+      "壊れ,た.jpg（10／14枚）"
+     ],
+     [
+      "inspect",
+      10,
+      14,
+      "空.jpg（11／14枚）"
+     ],
+     [
+      "inspect",
+      11,
+      14,
+      "違う形式.jpg（12／14枚）"
+     ],
+     [
+      "inspect",
+      12,
+      14,
+      "IMG_0002 (1).JPG（13／14枚）"
+     ],
+     [
+      "inspect",
+      13,
+      14,
+      "IMG_0100.JPG（14／14枚）"
+     ],
+     [
+      "hash",
+      0,
+      6,
+      "IMG_0001.HEIC（1／6枚）"
+     ],
+     [
+      "hash",
+      1,
+      6,
+      "IMG_0001_copy.HEIC（2／6枚）"
+     ],
+     [
+      "hash",
+      2,
+      6,
+      "IMG_0001_old.HEIC（3／6枚）"
+     ],
+     [
+      "hash",
+      3,
+      6,
+      "IMG_0002.JPG（4／6枚）"
+     ],
+     [
+      "hash",
+      4,
+      6,
+      "IMG_0002 (1).JPG（5／6枚）"
+     ],
+     [
+      "move",
+      0,
+      3,
+      "IMG_0001_old.HEIC（1／3枚）"
+     ],
+     [
+      "move",
+      1,
+      3,
+      "IMG_0001_copy.HEIC（2／3枚）"
+     ],
+     [
+      "move",
+      2,
+      3,
+      "IMG_0002 (1).JPG（3／3枚）"
+     ]
+    ],
+    "space": 0,
+    "files": [
+     [
+      "BASE/photos/cut.jpg",
+      1157,
+      1700000000.0,
+      "BASE/photos",
+      0,
+      "cut.jpg"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      1103,
+      1700000000.0,
+      "BASE/photos",
+      1,
+      "iinf.heic"
+     ],
+     [
+      "BASE/photos/IMG_0001.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      2,
+      "IMG_0001.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_copy.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      3,
+      "IMG_0001_copy.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0001_old.HEIC",
+      2237,
+      1700000000.0,
+      "BASE/photos",
+      4,
+      "IMG_0001_old.HEIC"
+     ],
+     [
+      "BASE/photos/IMG_0002.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      5,
+      "IMG_0002.JPG"
+     ],
+     [
+      "BASE/photos/IMG_3.PNG",
+      155,
+      1700000000.0,
+      "BASE/photos",
+      6,
+      "IMG_3.PNG"
+     ],
+     [
+      "BASE/photos/IMG_10.PNG",
+      1207,
+      1700000000.0,
+      "BASE/photos",
+      7,
+      "IMG_10.PNG"
+     ],
+     [
+      "BASE/photos/iptc.jpeg",
+      687,
+      1700000000.0,
+      "BASE/photos",
+      8,
+      "iptc.jpeg"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      1282,
+      1700000000.0,
+      "BASE/photos",
+      9,
+      "壊れ,た.jpg"
+     ],
+     [
+      "BASE/photos/空.jpg",
+      0,
+      1700000000.0,
+      "BASE/photos",
+      10,
+      "空.jpg"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      533,
+      1700000000.0,
+      "BASE/photos",
+      11,
+      "違う形式.jpg"
+     ],
+     [
+      "BASE/photos/2024/IMG_0002 (1).JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      12,
+      "2024/IMG_0002 (1).JPG"
+     ],
+     [
+      "BASE/photos/2024/05/IMG_0100.JPG",
+      857,
+      1700000000.0,
+      "BASE/photos",
+      13,
+      "2024/05/IMG_0100.JPG"
+     ]
+    ],
+    "a_issues": [
+     [
+      "BASE/photos/._IMG_0001.HEIC",
+      "読み込み",
+      "macOS の付随ファイルのため対象外です",
+      "対象外",
+      "S002",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/memo.txt",
+      "読み込み",
+      "対応していない形式のため対象外です",
+      "対象外",
+      "S001",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      ""
+     ],
+     [
+      "BASE/photos/空.jpg",
+      "読み込み",
+      "ファイルが空（0 バイト）です",
+      "警告",
+      "W303",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/無い.jpg",
+      "読み込み",
+      "ファイルが見つかりません",
+      "エラー",
+      "E103",
+      [
+       "ファイルが見つかりません（errno 2・ファイル・フォルダが見つかりません）",
+       "（考えられる原因）読み込みの後に、ファイルが移動・削除・名前変更された",
+       "（考えられる原因）外付けドライブやネットワークが切断された"
+      ],
+      "ファイルの場所を確認して、もう一度読み込んでください。",
+      "FileNotFoundError: [Errno 2] ファイル・フォルダが見つかりません: 'BASE/無い.jpg'",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/cut.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/iinf.heic",
+      "読み込み",
+      "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+      "エラー",
+      "E302",
+      [
+       "画像が壊れている可能性があります（HEIF のボックス長が不正です）",
+       "（考えられる原因）コピーや転送の途中で切れた",
+       "（考えられる原因）保存したソフトが規格外の書き方をしていた",
+       "（考えられる原因）ディスクの不良"
+      ],
+      "元の場所（iPhone など）からもう一度コピーしてください。",
+      "CorruptImageError: HEIF のボックス長が不正です",
+      "RUN-analyze",
+      "読み込みに失敗",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/壊れ,た.jpg",
+      "読み込み",
+      "埋め込み画像の一覧（MPF）を読み取れませんでした: 埋め込み画像2がファイルの外を指しています（途中で切れている可能性）",
+      "警告",
+      "W302",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ],
+     [
+      "BASE/photos/違う形式.jpg",
+      "読み込み",
+      "拡張子と中身の形式が異なります（中身は PNG）",
+      "警告",
+      "W301",
+      [],
+      "",
+      "",
+      "RUN-analyze",
+      "",
+      "EVENT"
+     ]
+    ],
+    "groups": [
+     [
+      "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+      2237,
+      [
+       "BASE/photos/IMG_0001.HEIC",
+       2237,
+       1700000000.0,
+       "BASE/photos",
+       2,
+       "IMG_0001.HEIC"
+      ],
+      [
+       [
+        "BASE/photos/IMG_0001_old.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        4,
+        "IMG_0001_old.HEIC"
+       ],
+       [
+        "BASE/photos/IMG_0001_copy.HEIC",
+        2237,
+        1700000000.0,
+        "BASE/photos",
+        3,
+        "IMG_0001_copy.HEIC"
+       ]
+      ]
+     ],
+     [
+      "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+      857,
+      [
+       "BASE/photos/IMG_0002.JPG",
+       857,
+       1700000000.0,
+       "BASE/photos",
+       5,
+       "IMG_0002.JPG"
+      ],
+      [
+       [
+        "BASE/photos/2024/IMG_0002 (1).JPG",
+        857,
+        1700000000.0,
+        "BASE/photos",
+        12,
+        "2024/IMG_0002 (1).JPG"
+       ]
+      ]
+     ]
+    ],
+    "a": [
+     14,
+     3,
+     10,
+     11,
+     2,
+     0
+    ],
+    "r": {
+     "n": [
+      14,
+      3,
+      3,
+      11,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "issues": [],
+     "records": [
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_old.HEIC",
+       "BASE/photos/重複/IMG_0001_old.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/IMG_0001_copy.HEIC",
+       "BASE/photos/重複/IMG_0001_copy.HEIC",
+       "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+       "代表: BASE/photos/IMG_0001.HEIC",
+       ""
+      ],
+      [
+       "重複の退避",
+       "成功",
+       "BASE/photos/2024/IMG_0002 (1).JPG",
+       "BASE/photos/2024/重複/IMG_0002 (1).JPG",
+       "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+       "代表: BASE/photos/IMG_0002.JPG",
+       ""
+      ]
+     ],
+     "paths": [
+      null,
+      "BASE/rep/photocleaner_処理結果_DATE_vm.csv",
+      null
+     ]
+    }
+   },
+   "tree": {
+    "photos/._IMG_0001.HEIC": "27bb6bb1fbf145cf5451487362717652f12549725c249a5a084ecb6a398375c7",
+    "photos/2024/05/IMG_0100.JPG": "bf6775015c171745827249a744ef7ed0e25aaf02d61b787abbce9225e557a116",
+    "photos/2024/重複/IMG_0002 (1).JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_0001.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/IMG_0002.JPG": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b",
+    "photos/IMG_10.PNG": "d41bb4278f02d62760563f5594d1ecfde4de1adfc6310f9cf9ade59ca3027518",
+    "photos/IMG_3.PNG": "a4bb9e55470be1a15789e76b8ece9723905e52bc38867415fc5851e303fc76bc",
+    "photos/cut.jpg": "b6fa9429b7555e3f3b67d05734859dd07364b783c218d469881a0da2fdff6bbb",
+    "photos/iinf.heic": "28f78527212029061a04208006278083b1045aeb0b3d12a45fa8c3159ae7e98d",
+    "photos/iptc.jpeg": "bc895b34a018ca9199f2eaacfade256a1a68e421c93766fc3e151e60aac72759",
+    "photos/memo.txt": "9c225a950b92172f8c2afe8b682b7b86ce8f835578b546f9b8070cba309ad314",
+    "photos/壊れ,た.jpg": "03486510db2b8eccbcad09220a8e61dc178d97b210efa38da01bc76073fd1714",
+    "photos/空.jpg": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "photos/違う形式.jpg": "f56bd80f1bed19cadefefc5f379a2a43fc5b91acb1b866f6f9a28c363097d6ca",
+    "photos/重複/IMG_0001_copy.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/IMG_0001_old.HEIC": "43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004",
+    "photos/重複/x.jpg": "1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b"
+   },
+   "csv": {
+    "処理結果": "﻿実行ID,処理,結果,エラーコード,元ファイル,移動先・保存先,SHA-256,詳細\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_old.HEIC,BASE/photos/重複/IMG_0001_old.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/IMG_0001_copy.HEIC,BASE/photos/重複/IMG_0001_copy.HEIC,43121dcb93c20a2dac8809b2ced5143cad2cf33fc918cfb875e5ddef23dba004,代表: BASE/photos/IMG_0001.HEIC\r\nRUN-process,重複の退避,成功,,BASE/photos/2024/IMG_0002 (1).JPG,BASE/photos/2024/重複/IMG_0002 (1).JPG,1b6d0058fd9ab4422b4640529fe38b06e2eb2e38b21fa0344e3ffef41010960b,代表: BASE/photos/IMG_0002.JPG\r\n"
+   }
+  }
+ ]
+}

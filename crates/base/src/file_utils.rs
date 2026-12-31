@@ -141,7 +141,7 @@ pub fn describe_error(e: &PcError) -> String {
         Kind::Corrupt => format!("画像が壊れている可能性があります（{e}）"),
         // 画像・音声のエラーも PhotoCleanerError の仲間
         Kind::PhotoCleaner | Kind::Unsupported | Kind::MetadataWrite | Kind::Verification | Kind::FileChanged
-        | Kind::Conversion | Kind::CodecUnavailable | Kind::ImageDecode | Kind::ImageTooLarge
+        | Kind::Conversion | Kind::CodecUnavailable | Kind::ImageDecode | Kind::ImageTooLarge | Kind::Wic
         | Kind::Audio | Kind::AudioCodecUnavailable | Kind::AudioDecode | Kind::AudioEncode => e.message.clone(),
         Kind::Os(i) => {
             let w = i.winerror.unwrap_or(-1);

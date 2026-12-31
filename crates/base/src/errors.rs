@@ -25,6 +25,8 @@ pub enum Kind {
     CodecUnavailable,
     ImageDecode,
     ImageTooLarge,
+    /// core.imaging.wic の WicError（ConversionError の仲間）
+    Wic,
     /// core.audio.errors
     Audio,
     AudioCodecUnavailable,
@@ -194,6 +196,7 @@ impl PcError {
             Kind::CodecUnavailable => (I, "CodecUnavailableError"),
             Kind::ImageDecode => (I, "DecodeError"),
             Kind::ImageTooLarge => (I, "ImageTooLargeError"),
+            Kind::Wic => ("core.imaging.wic", "WicError"),
             Kind::Audio => (A, "AudioError"),
             Kind::AudioCodecUnavailable => (A, "AudioCodecUnavailableError"),
             Kind::AudioDecode => (A, "AudioDecodeError"),
@@ -202,6 +205,7 @@ impl PcError {
             Kind::Memory => ("builtins", "MemoryError"),
             Kind::Value => ("builtins", "ValueError"),
             Kind::Cancelled => ("utils.file_utils", "Cancelled"),
+            Kind::Other("error") => ("struct", "error"), // struct.error
             Kind::Other(n) => ("builtins", n),
             Kind::Os(i) => ("builtins", match i.errno {
                 Some(errno::ENOENT) => "FileNotFoundError",
