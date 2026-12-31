@@ -3,6 +3,16 @@ mod common;
 
 use serde_json::Value;
 
+/// 見本は「/」の OS で作った。Windows では、前の版（Python）も道を「\\」で返すので、向きだけをそろえる（Windows どうしの突き合わせは違い 0 件）
+fn same_slash(v: &Value) -> Value {
+    match v {
+        Value::String(s) if cfg!(windows) => s.replace('\\', "/").into(),
+        Value::Array(a) => a.iter().map(same_slash).collect(),
+        Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), same_slash(v))).collect::<serde_json::Map<_, _>>().into(),
+        _ => v.clone(),
+    }
+}
+
 #[test]
 fn same_answers_as_python() {
     let golden: Value = serde_json::from_str(include_str!("golden/places.json")).unwrap();
@@ -13,7 +23,7 @@ fn same_answers_as_python() {
         if c[0]["op"] == "find" {
             common::build(&dir.join(c[0]["tree"].as_str().unwrap()), &c[0]["files"]);
         }
-        bad.extend(common::difference(c[0]["op"].as_str().unwrap(), &c[1], &common::answer(&c[0], &dir)));
+        bad.extend(common::difference(c[0]["op"].as_str().unwrap(), &same_slash(&c[1]), &same_slash(&common::answer(&c[0], &dir))));
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(cases.len() > 300);

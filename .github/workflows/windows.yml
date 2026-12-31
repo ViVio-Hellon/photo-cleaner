@@ -68,7 +68,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { cache-on-failure: true }
       - name: tests
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       - name: build
         run: cargo build --release -p photo-cleaner
       - name: dist folder
