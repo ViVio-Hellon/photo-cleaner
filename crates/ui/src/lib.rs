@@ -5,11 +5,13 @@
 
 pub mod events;
 pub mod home;
+mod audio;
 mod clean;
 mod convert;
 mod finder;
 mod picture;
 mod print;
+mod wave;
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -127,14 +129,14 @@ impl App {
     pub fn closed(&self, label: &str) {
         let Some(w) = lock(&self.windows).remove(label) else { return };
         w.alive.store(false, Ordering::SeqCst);
-        if w.kind == "finder" { lock(&w.cancel).set(); }
+        match w.kind.as_str() { "finder" => lock(&w.cancel).set(), "audio" => audio::closed(&w), "wave" => wave::closed(&w), _ => {} }
         let children: Vec<String> = lock(&self.windows).values().filter(|c| c.params["owner"].as_str() == Some(label)).map(|c| c.label.clone()).collect();
         for c in children { self.host.close(&c); }
     }
 
     /// 処理中の窓（終了のとき・ランチャーからの停止で確かめる）。写真を探す窓・一覧の窓は数えない
     pub fn working(&self) -> Vec<Arc<Win>> {
-        lock(&self.windows).values().filter(|w| ["print", "convert", "clean", "audio"].contains(&w.kind.as_str()) && !lock(&w.working).is_empty()).cloned().collect()
+        lock(&self.windows).values().filter(|w| ["print", "convert", "clean", "audio"].contains(&w.kind.as_str()) && match lock(&w.working).as_str() { "" => false, k => w.kind != "audio" || k == "audio" }).cloned().collect()
     }
     pub fn dirty(&self) -> bool { lock(&self.windows).values().any(|w| w.dirty.load(Ordering::SeqCst)) }
 
@@ -194,6 +196,8 @@ impl App {
             "events" => events::call(self, &win, name, &a),
             "clean" | "result" => clean::call(self, &win, name, &a),
             "convert" => convert::call(self, &win, name, &a),
+            "audio" => audio::call(self, &win, name, &a),
+            "wave" => wave::call(self, &win, name, &a),
             "finder" => finder::call(self, &win, name, &a),
             "print" => print::call(self, &win, name, &a),
             "sample" => print::sample(self, &win, name, &a),

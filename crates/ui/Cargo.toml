@@ -10,6 +10,7 @@ pc-photo.workspace = true
 pc-imaging.workspace = true
 pc-print.workspace = true
 pc-places.workspace = true
+pc-audio.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 

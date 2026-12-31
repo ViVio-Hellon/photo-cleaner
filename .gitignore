@@ -9,3 +9,7 @@ dist/
 venv/
 
 /target/
+!/tests/screen/previous/logs/
+/tests/screen/node_modules/
+/dist/
+/screens/

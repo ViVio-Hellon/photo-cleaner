@@ -214,9 +214,14 @@ def tree(r, ties):
             size = r.choice([0, 100, 20479, 20480, 20481, 30000, r.randint(20000, 9000000)])
             at = [r.choice([0, 1, 1700000000, 4000000000, r.randint(10 ** 8, 2 * 10 ** 9)]), r.choice([0, 0, 500000000, r.randrange(10 ** 7) * 100])]
             files.setdefault(path, [path, size, at])
-    if not ties:  # 大文字・小文字だけの違いなど、フォルダの並び順で答えが変わるものを除く（見本はどの PC でも同じに）
+    if not ties:  # 見本はどの PC でも同じ答えに：フォルダの並び順や OS で答えが変わるもの（大文字・小文字だけの違い、
+        # 「.」で終わる名前、更新日時が 1970 年ちょうど＝Python は「まだ無し」と見なす）を除く
         seen, kept = set(), []
         for f in files.values():
+            if f[0].endswith("."):
+                continue
+            if f[2] and f[2][0] == 0:
+                f[2][0] = 1
             key = (os.path.dirname(f[0]), pf.natural_key(os.path.basename(f[0]))) if f[1] is None else f[0].lower()
             if str(key).lower() not in seen:
                 seen.add(str(key).lower())
@@ -255,6 +260,8 @@ def watch(r):
 def cases(r, scale, ties=True):
     n = lambda k: range(max(1, round(k * scale)))  # noqa: E731
     out = [{"op": "place", "place": random_place(r, r.choice(["E:\\", "c:\\", "/", "/mnt/a", "E:\\写真", "ß:\\"]))} for _ in n(1500)]
+    if not ties:  # 「E:\\」のフォルダ名の読み方は OS で違う（ドライブは、どの OS でも同じ）
+        out = [c for c in out if c["place"][1] != drives.KIND_FOLDER]
     out += [{"op": "bytes", "size": r.choice([r.randint(0, 2 ** r.randint(1, 60)), 1023, 1024, 1536, 2560, 1048575, 1048576])} for _ in n(1500)]
     names = DIRS + TIES + ODD + ["099CANON", "100CANO", "100CANONS", "100あいうえお", "٣00CANON", "1٣٣CANON", "100CANON\n", "CAMERA", "camera2"]
     out += [{"op": "camera", "path": "/" + "/".join(r.choice(names) for _ in range(r.randint(1, 3)))} for _ in n(1000)]

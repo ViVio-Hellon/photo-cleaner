@@ -389,7 +389,7 @@ mod tests {
     fn natural_order_is_the_same_as_the_previous_version() {
         let mut names = vec!["録音10.wav", "録音２.wav", "録音1.wav", "ａ.wav", "B.wav", "straße", "STRASSE1", "007", "7a", "", "12"];
         names.sort_by_key(|n| natural_key(n).unwrap());
-        assert_eq!(names, ["", "007", "7a", "12", "B.wav", "straße", "STRASSE1", "ａ.wav", "録音1.wav", "録音２.wav", "録音10.wav"]);
+        assert_eq!(names, ["", "007", "7a", "12", "B.wav", "straße", "STRASSE1", "録音1.wav", "録音２.wav", "録音10.wav", "ａ.wav"]);
         assert_eq!(natural_key("①").unwrap_err().message, "invalid literal for int() with base 10: '①'");
         assert!(natural_key("①会議").is_ok());
     }

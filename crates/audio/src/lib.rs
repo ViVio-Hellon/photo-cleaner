@@ -10,6 +10,8 @@ mod plan;
 mod preview;
 mod process;
 pub mod pynum;
+#[cfg(test)]
+mod robust;
 pub mod view;
 pub mod wav;
 pub mod waveform;
@@ -41,4 +43,5 @@ pub mod errors {
     }
 }
 
-pub(crate) type Step<'a> = Option<&'a dyn Fn(f64, &str)>;
+/// 進み具合（0〜1 と、いましていること）を受け取る関数
+pub type Step<'a> = Option<&'a dyn Fn(f64, &str)>;

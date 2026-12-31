@@ -1,0 +1,121 @@
+# Photo Cleaner (Rust) on Windows.
+#   compare: the old Python version and the Rust version must give the same answers (WIC / Media Foundation / GDI).
+#            Removed together with the Python code.
+#   exe:     unit tests, build, contract v1 check, screen operation, takeover of old data -- without Python.
+# "run:" blocks are ASCII only (temporary scripts have no BOM).
+name: windows
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: "1"
+  PHOTO_CLEANER_QUIET: "1"
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: build the answer tools
+        run: cargo build -p pc-photo -p pc-imaging -p pc-audio -p pc-print -p pc-places --examples
+      - name: images by WIC
+        if: always()
+        run: python compat/wic_compare.py
+      - name: images (own code)
+        if: always()
+        run: python compat/imaging_compare.py 0.3
+      - name: photos
+        if: always()
+        run: python compat/photo_compare.py 5000
+      - name: photo processing
+        if: always()
+        run: python compat/photo_process_compare.py 200
+      - name: sound by Media Foundation
+        if: always()
+        run: python compat/mf_compare.py target/debug/examples/audio_compare.exe
+      - name: drives and folders
+        if: always()
+        run: python compat/places_compare.py 1 0.2
+      - name: print layout
+        if: always()
+        run: python compat/print_compare_core.py 1 0.2
+      - name: printed pages (EMF and PDF)
+        if: always()
+        run: python compat/print_compare.py --keep pages
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pages, path: pages, if-no-files-found: ignore }
+
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: tests
+        run: cargo test --workspace
+      - name: build
+        run: cargo build --release -p photo-cleaner
+      - name: dist folder
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/PhotoCleaner.exe, *.bat, Start.vbs dist/
+          Copy-Item -Recurse config dist/
+          Get-ChildItem dist -Recurse | Format-Table FullName, Length
+      - name: take Python away
+        shell: powershell
+        run: |
+          $dirs = $env:PATH -split ';' | Where-Object { $_ -and ($_ -notmatch 'Python|WindowsApps') }
+          $dirs = $dirs | Where-Object { -not (Test-Path (Join-Path $_ 'python.exe')) -and -not (Test-Path (Join-Path $_ 'py.exe')) }
+          "PATH=$($dirs -join ';')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Python is not here
+        shell: powershell
+        run: |
+          foreach ($n in 'python', 'pythonw', 'py', 'pyw') { if (Get-Command $n -ErrorAction SilentlyContinue) { Write-Host "found $n"; exit 1 } }
+          Write-Host 'no python'
+      - name: stdout through pipes and bat (contract 2 and 8)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/stdout_probe.ps1 -Dir dist
+      - name: contract v1 check (desktop only)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File contract/contract_check.ps1 -Exe dist/PhotoCleaner.exe -AppId photo-cleaner -Modes desktop
+      - name: operate the screens
+        shell: powershell
+        run: |
+          npm install --no-save --no-package-lock --prefix tests/screen playwright-core@1.56.1
+          node tests/screen/screen.js dist screens
+      - name: entry files start the exe
+        shell: powershell
+        run: |
+          $dist = (Resolve-Path dist).Path
+          foreach ($f in 'start.bat', 'Start.vbs') {
+            if ($f -like '*.vbs') { Start-Process wscript.exe -ArgumentList ('"' + "$dist\$f" + '"') } else { Start-Process "$dist\$f" -WindowStyle Hidden }
+            $ok = $false
+            foreach ($i in 1..60) { Start-Sleep -Milliseconds 500; $p = Start-Process "$dist\PhotoCleaner.exe" -ArgumentList '--status' -Wait -PassThru; if ($p.ExitCode -eq 0) { $ok = $true; break } }
+            & cmd.exe /c "`"$dist\stop.bat`""
+            if (-not $ok -or $LASTEXITCODE -ne 0) { Write-Host "failed: $f"; exit 1 }
+            Write-Host "ok: $f"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: screens, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCleaner-windows
+          path: |
+            target/release/PhotoCleaner.exe
+            *.bat
+            Start.vbs
+            config/settings.json

@@ -2133,6 +2133,7 @@ name = "pc-ui"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "pc-audio",
  "pc-base",
  "pc-imaging",
  "pc-photo",

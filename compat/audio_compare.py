@@ -236,8 +236,9 @@ def python_answer(a):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     exe, count, seed = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 1.0, int(sys.argv[3]) if len(sys.argv) > 3 else 1
-    top = Path(tempfile.mkdtemp(prefix="pc-audio-"))
+    top = Path(tempfile.mkdtemp(prefix="pc-audio-")).resolve()
     base, a, b = top / "in", top / "python", top / "rust"
     for d in (base, a, b): d.mkdir()
     todo = build(random.Random(seed), count, base, a, b)

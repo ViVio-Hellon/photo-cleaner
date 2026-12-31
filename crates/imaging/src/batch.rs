@@ -15,7 +15,7 @@ use pc_base::file_utils::read_head;
 use pc_base::log::{note_activity, Level};
 use pc_base::models::{FileIssue, SKIPPED, WARNING};
 use pc_base::{log_names, plog, plog_event, py, Cancel, PcError, Result};
-use pc_photo::photo_scanner::natural_key;
+use pc_photo::photo_scanner::natural_sort;
 use serde_json::json;
 
 use crate::converter::{self, ConvertRequest, ConvertResult, ResizeSpec};
@@ -62,6 +62,21 @@ fn tidy(p: &Path) -> PathBuf {
     let q: PathBuf = p.components().filter(|c| *c != Component::CurDir).collect();
     if q.as_os_str().is_empty() { ".".into() } else { q }
 }
+
+/// Windows のフォルダの別名（ジャンクション）。前の版と同じく、ふつうのフォルダとして中を探す
+#[cfg(windows)]
+fn is_junction(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW};
+    use windows::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+    let mut data = WIN32_FIND_DATAW::default();
+    unsafe {
+        let Ok(handle) = FindFirstFileW(&windows::core::HSTRING::from(path), &mut data) else { return false };
+        let _ = FindClose(handle);
+    }
+    data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && data.dwReserved0 != IO_REPARSE_TAG_SYMLINK
+}
+#[cfg(not(windows))]
+fn is_junction(_: &Path) -> bool { false }
 
 struct Collector<'a, 'b> {
     result: Collection,
@@ -133,13 +148,11 @@ impl Collector<'_, '_> {
                 return Ok(());
             }
         };
-        let mut keyed = entries.into_iter().map(|e| Ok((natural_key(&e.file_name().to_string_lossy())?, e))).collect::<Result<Vec<_>>>()?;
-        keyed.sort_by(|a, b| a.0.cmp(&b.0));
         let mut subfolders = Vec::new();
-        for (_, entry) in keyed {
+        for entry in natural_sort(entries, |e| e.file_name().to_string_lossy().into_owned())? {
             let path = entry.path();
             match entry.file_type() {
-                Ok(t) if t.is_dir() => {
+                Ok(t) if t.is_dir() || t.is_symlink() && is_junction(&path) => {
                     if self.recursive && !EXCLUDED_PREFIXES.iter().any(|p| py::name(&path).starts_with(p)) {
                         subfolders.push(path);
                     }

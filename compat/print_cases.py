@@ -392,6 +392,8 @@ class Trace:
             entry = [h(a[0]), four(a[1]), h(a[2])]
         else:  # ClosePrinter / DeleteDC / DeleteObject
             entry = [h(a[0])]
+            closed = getattr(a[0], "value", a[0])  # 閉じた値は Windows が使い回すので、次に出たら新しい番号にする
+            self.handles = [0 if x == closed else x for x in self.handles]
         self.log.append([name, *entry])
 
 

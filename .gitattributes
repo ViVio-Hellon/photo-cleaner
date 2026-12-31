@@ -6,3 +6,9 @@
 *.rs text eol=lf
 *.toml text eol=lf
 crates/**/golden/** -text
+*.vbs text eol=crlf
+*.ps1 text eol=crlf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+tests/screen/previous/** -text

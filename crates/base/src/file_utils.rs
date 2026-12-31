@@ -78,14 +78,18 @@ pub fn safe_move(src: &Path, dest: &Path) -> Result<()> {
 }
 
 pub fn set_times(path: &Path, atime: f64, mtime: f64) -> Result<()> {
-    let t = |v: f64| if v >= 0.0 { UNIX_EPOCH + Duration::from_secs_f64(v) } else { UNIX_EPOCH - Duration::from_secs_f64(-v) };
+    // Python の os.utime と同じく、ナノ秒より下は切り捨てる
+    let t = |v: f64| {
+        let (s, n) = (v.floor(), ((v - v.floor()) * 1e9).floor() as u64);
+        (if s >= 0.0 { UNIX_EPOCH + Duration::from_secs(s as u64) } else { UNIX_EPOCH - Duration::from_secs(-s as u64) }) + Duration::from_nanos(n)
+    };
     let f = OpenOptions::new().write(true).open(path).map_err(|e| PcError::os(&e, path))?;
     f.set_times(std::fs::FileTimes::new().set_accessed(t(atime)).set_modified(t(mtime))).map_err(|e| PcError::os(&e, path))
 }
 
 /// st_mtime（エポック秒）
 pub fn epoch(t: SystemTime) -> f64 {
-    match t.duration_since(UNIX_EPOCH) { Ok(d) => d.as_secs_f64(), Err(e) => -e.duration().as_secs_f64() }
+    match t.duration_since(UNIX_EPOCH) { Ok(d) => d.as_secs() as f64 + 1e-9 * d.subsec_nanos() as f64, Err(e) => -e.duration().as_secs_f64() }
 }
 
 pub fn mtime(path: &Path) -> Result<f64> {

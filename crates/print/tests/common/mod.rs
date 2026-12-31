@@ -259,6 +259,8 @@ impl Api for Fake {
 pub struct Trace<A: Api> { pub inner: A, pub log: RefCell<Vec<Value>>, handles: RefCell<Vec<Handle>> }
 
 impl<A: Api> Trace<A> {
+    /// 閉じたハンドルの値は Windows が使い回すので、次に出たら新しい番号にする
+    fn forget(&self, handle: Handle) { self.handles.borrow_mut().iter_mut().filter(|h| **h == handle).for_each(|h| *h = 0); }
     pub fn new(inner: A) -> Self { Trace { inner, log: RefCell::default(), handles: RefCell::default() } }
     fn h(&self, h: Handle) -> Value {
         if h == 0 { return Value::Null; }
@@ -280,7 +282,7 @@ impl<A: Api> Api for Trace<A> {
         self.put(json!(["OpenPrinterW", name, self.h(r.unwrap_or(0))]));
         r
     }
-    fn close_printer(&self, p: Handle) { self.put(json!(["ClosePrinter", self.h(p)])); self.inner.close_printer(p) }
+    fn close_printer(&self, p: Handle) { self.put(json!(["ClosePrinter", self.h(p)])); self.forget(p); self.inner.close_printer(p) }
     fn document_properties(&self, hwnd: Handle, p: Handle, name: &str, output: Option<&mut [u8]>, input: Option<&[u8]>, mode: u32) -> i32 {
         let (hwnd_seen, size) = ((hwnd != 0).then_some(hwnd), output.as_ref().map(|o| o.len()));
         let r = self.inner.document_properties(hwnd, p, name, output, input, mode);
@@ -297,7 +299,7 @@ impl<A: Api> Api for Trace<A> {
         self.put(json!(["CreateDCW", device, sha(Some(devmode)), self.h(r)]));
         r
     }
-    fn delete_dc(&self, hdc: Handle) { self.put(json!(["DeleteDC", self.h(hdc)])); self.inner.delete_dc(hdc) }
+    fn delete_dc(&self, hdc: Handle) { self.put(json!(["DeleteDC", self.h(hdc)])); self.forget(hdc); self.inner.delete_dc(hdc) }
     fn get_device_caps(&self, hdc: Handle, index: i32) -> i32 {
         let r = self.inner.get_device_caps(hdc, index);
         self.put(json!(["GetDeviceCaps", self.h(hdc), index, r]));
@@ -336,7 +338,7 @@ impl<A: Api> Api for Trace<A> {
         self.put(json!(["SelectObject", self.h(hdc), self.h(object), self.h(r)]));
         r
     }
-    fn delete_object(&self, object: Handle) { self.put(json!(["DeleteObject", self.h(object)])); self.inner.delete_object(object) }
+    fn delete_object(&self, object: Handle) { self.put(json!(["DeleteObject", self.h(object)])); self.forget(object); self.inner.delete_object(object) }
     fn draw_text(&self, hdc: Handle, text: &str, rect: Box4, format: u32) { self.put(json!(["DrawTextW", self.h(hdc), text, four(rect), format])); self.inner.draw_text(hdc, text, rect, format) }
     fn fill_rect(&self, hdc: Handle, rect: Box4, brush: Handle) { self.put(json!(["FillRect", self.h(hdc), four(rect), self.h(brush)])); self.inner.fill_rect(hdc, rect, brush) }
     fn frame_rect(&self, hdc: Handle, rect: Box4, brush: Handle) { self.put(json!(["FrameRect", self.h(hdc), four(rect), self.h(brush)])); self.inner.frame_rect(hdc, rect, brush) }

@@ -53,8 +53,8 @@ fn state() -> std::sync::MutexGuard<'static, State> { STATE.lock().unwrap_or_els
 
 thread_local! { static RUN: RefCell<Option<(String, String)>> = const { RefCell::new(None) }; }
 
-/// 例: 20261001-143012-analyze-3f9a
 pub fn now_text() -> String { Local::now().format("%Y-%m-%d %H:%M:%S").to_string() }
+/// 例: 20261001-143012-analyze-3f9a
 pub fn new_run_id(kind: &str) -> String { format!("{}-{kind}-{:04x}", Local::now().format("%Y%m%d-%H%M%S"), random_u64() & 0xffff) }
 pub fn current_run_id() -> String { RUN.with(|r| r.borrow().as_ref().map(|x| x.0.clone())).unwrap_or_else(|| "-".into()) }
 pub fn current_run_kind() -> String { RUN.with(|r| r.borrow().as_ref().map(|x| x.1.clone())).unwrap_or_default() }

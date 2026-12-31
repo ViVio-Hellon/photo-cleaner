@@ -45,11 +45,11 @@
 
     const form = () => ({ join: join.value, channels: channels.value, cut: cut.value, cut_start: cutStart.value, cut_end: cutEnd.value, trim_on: trimOn.value, trim: trim.value, gate: gate.value, gate_db: gateDb.value, quiet: quiet.value,
       volume: volume.value, level: strength.value, gain: gain.value, fade: fade.value, fade_in: fadeIn.value, fade_out: fadeOut.value, split: split.value, minutes: minutes.value, format: format.value });
-    const index = () => list.key === null ? -1 : items.findIndex(x => x.key === list.key);
+    const index = () => list.key === null ? -1 : items.findIndex(x => String(x.key) === list.key);
     /** 加工か選んでいる音声が変わった：説明・試聴の文・波形を合わせる（裏側が同じ設定を持つ） */
     async function changed(o = {}) {
       strength.off = volume.value !== "boost"; gain.disabled = volume.value !== "gain";
-      const t = ++turn, r = await call("audio.changed", { form: form(), index: index(), selected: !!o.selected });
+      const t = ++turn, r = await call("audio.changed", { form: form(), index: index(), selected: !!o.selected, moved: !!o.moved });
       if (t !== turn) return;
       effects.textContent = r.text; valid = r.valid; ptext.textContent = r.preview; update();
     }
@@ -78,7 +78,7 @@
       if (i < 0 || busy || t < 0 || t >= items.length) return;
       const key = items[i].key;
       rows(await call("audio.move", { index: i, step: d })); list.select(key, false);
-      await changed();
+      await changed({ moved: true });
     }
     async function play(which) {
       const r = await call("audio.play", { which });
@@ -108,7 +108,7 @@
         if (recollect) { recollect = false; return collect(); }
         issues = r.issues; panel.end(r.status); rows(r.items); summary.textContent = r.summary;
         if (items.length) list.select(items[0].key, false);
-        await showOutput(); await changed({ selected: true });
+        await showOutput(); await changed();
       } else if (kind === "preview") { panel.end("試しに聴く音を作りました。"); ptext.textContent = r.text; if (r.error) await pc.error(r.error); }
       else {
         finished = true; issues = r.issues; panel.end(null, !r.cancelled); panel.time(`かかった時間 ${pc.duration(r.seconds)}`); open.disabled = !r.ok;
@@ -123,7 +123,7 @@
     on("quiet", v => { quiet.value = v; return changed(); });                                             // 波形で動かした無音の線（空＝自動）
     on("drop", paths => add(paths, "ドラッグ＆ドロップ"));
     on("add", m => add(m.paths, m.how));
-    pc.ui.closing = async () => { if (busy === "audio" && !await pc.ask("加工している最中です。中止して閉じますか？")) return; await call("audio.close"); return pc.close(); };
+    pc.ui.closing = async () => { if (busy === "audio" && !await pc.ask("加工している最中です。中止して閉じますか？")) return; return pc.close(); };
     showNote(); await showOutput(); await changed();
     if (p.initial && p.initial.length) await add(p.initial, "起動時の指定");
   });

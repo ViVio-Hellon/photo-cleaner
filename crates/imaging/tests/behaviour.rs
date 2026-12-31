@@ -241,6 +241,30 @@ fn files_and_duplicates() {
     assert_eq!(batch::default_output_dir(&[a, d.0.clone()], now), Some(d.0.join("PhotoCleaner_変換_20240701_093000")));
 }
 
+/// リンクのファイルは調べる。リンクのフォルダには入らないが、ジャンクションには入る（前の版と同じ）
+#[test]
+fn links() {
+    let d = Dir::new("links");
+    d.png("本/a.png", 8, 6);
+    let places = d.0.join("探す");
+    std::fs::create_dir_all(&places).unwrap();
+    let names = |d: &Path| collect_images(&[d.into()], true, None, None).unwrap().items.iter().map(|i| py::name(&i.path)).collect::<Vec<_>>();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.0.join("本"), places.join("フォルダ")).unwrap();
+        std::os::unix::fs::symlink(d.0.join("本/a.png"), places.join("b.png")).unwrap();
+        std::os::unix::fs::symlink("無い", places.join("c.png")).unwrap();
+        assert_eq!(names(&places), ["b.png"]);
+    }
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(places.join("別名")).arg(d.0.join("本")).status();
+        if made.is_ok_and(|s| s.success()) {
+            assert_eq!(names(&places), ["a.png"]);
+        }
+    }
+}
+
 #[test]
 fn size_rules() {
     let rule = SizeRule { ratio: None, width: Some(1000), height: None, fit: geo::FIT_CROP.into() };

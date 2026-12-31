@@ -87,7 +87,7 @@ pub fn flatten(mut r: Raster) -> Raster {
 
 pub fn flip_horizontal(r: &Raster) -> Raster { r.gather(r.width, r.height, |x, y| y * r.width + r.width - 1 - x) }
 
-pub fn flip_vertical(r: &Raster) -> Raster { Raster { data: r.rows().rev().flatten().copied().collect(), ..*r } }
+pub fn flip_vertical(r: &Raster) -> Raster { Raster { data: r.rows().rev().collect::<Vec<_>>().concat(), ..*r } }
 
 pub fn rotate_180(r: &Raster) -> Raster {
     let n = r.pixel_count();
@@ -141,7 +141,7 @@ pub fn crop(r: &Raster, x: usize, y: usize, w: usize, h: usize) -> Result<Raster
     if w == 0 || h == 0 || x + w > r.width || y + h > r.height {
         return Err(PcError::value("切り抜く範囲が画像の外にはみ出しています"));
     }
-    let data = r.rows().skip(y).take(h).flat_map(|row| &row[x * 4..(x + w) * 4]).copied().collect();
+    let data = r.rows().skip(y).take(h).map(|row| &row[x * 4..(x + w) * 4]).collect::<Vec<_>>().concat();
     Ok(Raster { width: w, height: h, data })
 }
 
