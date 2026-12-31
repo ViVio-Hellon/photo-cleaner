@@ -115,7 +115,14 @@ def python(c):
 
 
 want = [python(c) for c in cases]
-(work / "in.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cases), encoding="utf-8")
+# エクスプローラーは縮小画像を（JPEG にして）取っておくので、2 回目は画素が変わる。両方とも初めてのファイルを渡す
+fresh = work / "fresh"; fresh.mkdir()
+def first_time(c):
+    p = Path(c["path"])
+    if c["op"] != "thumb" or not p.exists(): return c
+    if not (fresh / p.name).exists(): shutil.copy2(p, fresh / p.name)
+    return {**c, "path": str(fresh / p.name)}
+(work / "in.jsonl").write_text("".join(json.dumps(first_time(c), ensure_ascii=False) + "\n" for c in cases), encoding="utf-8")
 subprocess.run([tool, str(work / "in.jsonl"), str(work / "out.jsonl")], check=True)
 got = [json.loads(x) for x in (work / "out.jsonl").read_text(encoding="utf-8").splitlines()]
 assert len(got) == len(want)

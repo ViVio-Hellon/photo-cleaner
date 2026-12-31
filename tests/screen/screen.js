@@ -67,7 +67,12 @@ const cli = (...a) => { const r = spawnSync(EXE, a, { encoding: "utf8" }); retur
 async function start(...args) {
   child = spawn(EXE, args, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore" });
   for (const end = Date.now() + 60000; ; await sleep(300)) {
-    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`); break; } catch (e) { if (Date.now() > end) throw e; }
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`); break; } catch (e) {
+      if (Date.now() < end) continue;
+      console.log("EXE の状態: " + child.exitCode + " " + cli("--status").join(" "));
+      console.log(spawnSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'webview2|PhotoCleaner' } | ForEach-Object { $_.ProcessId.ToString() + ' ' + $_.CommandLine }"], { encoding: "utf8" }).stdout);
+      child.kill(); throw e;
+    }
   }
   return win("home");
 }

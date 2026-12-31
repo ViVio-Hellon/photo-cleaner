@@ -18,6 +18,10 @@ from core.audio import mf, wav
 
 if sys.version_info < (3, 12): sys.exit("Python 3.12 以上で動かしてください（sum() の補正が違う）")
 if not mf.is_available(): sys.exit("Windows で動かしてください")
+if sys.argv[1:2] == ["--answer"]:  # 別のプロセスの Python（2 回目の答え）
+    _, _, base_, work_, jobs_, out_ = sys.argv
+    Path(out_).write_text("".join(json.dumps(jobs.run(json.loads(x), Path(base_), Path(work_))) + "\n" for x in Path(jobs_).read_text(encoding="utf-8").splitlines()), encoding="utf-8")
+    sys.exit(0)
 exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/examples/audio_compare.exe")
 top = Path(tempfile.mkdtemp(prefix="pc-mf-")).resolve()
 base = top / "in"
@@ -45,11 +49,11 @@ def python(todo, folder):
     return [json.loads(json.dumps(jobs.run(j, base, work))) for j in todo]
 
 
-def rust(todo, folder):
+def rust(todo, folder, tool=None):
     work = top / folder
     work.mkdir()
     (top / f"{folder}.jobs").write_text("".join(json.dumps(j) + "\n" for j in todo), encoding="utf-8")
-    subprocess.run([exe, str(base), str(work), str(top / f"{folder}.jobs"), str(top / f"{folder}.out")], check=True)
+    subprocess.run([*(tool or [exe]), str(base), str(work), str(top / f"{folder}.jobs"), str(top / f"{folder}.out")], check=True)
     return [json.loads(x) for x in (top / f"{folder}.out").read_text(encoding="utf-8").splitlines()]
 
 
@@ -104,10 +108,37 @@ for kind in KINDS:
     write.append({"op": "process", "items": [long], "fx": {"split_minutes": 0.5, "output": kind}, "out": f"split_{kind}"})
     write.append({"op": "process", "items": ["s44100_1.wav", "s44100_2.wav"], "fx": {"join": True, "output": kind}, "out": f"join_{kind}"})
 print("Python で書いています…", flush=True)
-p1, p2 = python(write, "py1"), python(write, "py2")
+p1, p2 = python(write, "py1"), rust(write, "py2", [sys.executable, __file__, "--answer"])
 print("Rust で書いています…", flush=True)
 q1 = rust(write, "rs")
 made, unstable = [], 0
+
+
+def boxes(d, at=0, stop=None, up=""):
+    stop = len(d) if stop is None else stop
+    while at + 8 <= stop:
+        size, kind = int.from_bytes(d[at:at + 4], "big"), d[at + 4:at + 8].decode("latin1")
+        end = stop if size < 8 else min(stop, at + size)
+        yield up + kind, at, end
+        if kind in ("moov", "trak", "mdia", "minf", "stbl", "udta"): yield from boxes(d, at + 8, end, up + kind + "/")
+        at = end
+
+
+def explain(name):
+    """M4A の、どの部分のバイトが違うか"""
+    d = {k: (top / k / name).read_bytes() for k in ("py1", "py2", "rs")}
+    print("   長さ", {k: len(v) for k, v in d.items()})
+    for other in ("py2", "rs"):
+        x, y = d["py1"], d[other]
+        diff = [i for i, (m, n) in enumerate(zip(x, y)) if m != n]
+        where = {}
+        for i in diff:
+            box = [b for b in boxes(x) if b[1] <= i < b[2]][-1]
+            where.setdefault(box[0], []).append((i - box[1], x[i], y[i]))
+        print(f"   py1 と {other}: 違うバイト {len(diff)}", {k: (len(v), v[:24]) for k, v in where.items()})
+
+
+explained = 0
 
 
 def pcm_of(path):
@@ -121,6 +152,7 @@ for j, a, a2, b in zip(write, p1, p2, q1):
         same, note, unstable = True, "Python を 2 回流してもバイトが変わる（復号した音で比べる）", unstable + 1
     row("書き出し", name_of(j), same, note)
     if not same: show(a, b)
+    if a != b and j["op"] == "mfwrite" and j["kind"] == "m4a" and explained < 3 and isinstance(a, list): explained += 1; explain(j["out"])
 for p in sorted((top / "py1").rglob("*")):
     if p.suffix not in (".m4a", ".mp3"): continue
     rel = p.relative_to(top / "py1")

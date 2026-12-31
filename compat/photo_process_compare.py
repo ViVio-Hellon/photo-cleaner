@@ -21,6 +21,7 @@ def tree(r, root):
     out, used = [], set()
     for _ in range(r.randint(1, 25)):
         p = "/".join(x for x in (r.choice(dirs), r.choice(names) + r.choice([".jpg", ".JPG", ".heic", ".HEIF", ".png", ".jpeg", ".txt", ""])) if x)
+        if os.name == "nt" and '"' in p: continue  # Windows では作れない名前
         if p not in used: used.add(p); out.append((p, r.choice(pool), 1_600_000_000 + r.randrange(10**8) + r.choice([0, .5, r.random()])))
     if r.random() < .15: out += [("link.jpg", "->" + r.choice(["a.b.jpg", "missing.jpg", "2024", "link.jpg"]), 0), ("d", "->2024", 0)]
     return out

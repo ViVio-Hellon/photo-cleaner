@@ -277,7 +277,8 @@ pub fn with_name(p: &Path, name: &str) -> PathBuf {
 }
 
 pub fn disp(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+    let s = p.to_string_lossy();
+    if cfg!(windows) { s.replace('/', "\\") } else { s.into_owned() } // Python の Path と同じ見え方
 }
 
 /// `os.path.abspath`（リンクはたどらない）

@@ -4,7 +4,7 @@
 
 確かめること（1 つでも違えば終了コード 1）:
   1. プリンターの一覧・設定（DEVMODE）・印刷できない縁が同じ
-  2. EMF（CreateEnhMetaFile。プリンターが無くても動く）に描いた紙面が、バイトまで同じ
+  2. EMF（CreateEnhMetaFile。プリンターが無くても動く）に描いた紙面が、バイトまで同じ（文字の記録の詰め物を除く）
   3. 「Microsoft Print to PDF」で作った PDF が同じ（作成日時・ID を除く）
   4. 2 と 3 のどちらでも、GDI の呼び出しの列（関数名・引数・戻り値）が同じ
 
@@ -48,6 +48,22 @@ def case_of(name, folder, device, output):
     return {"settings": s, "files": ["huge.png"] if "大きな" in name else FILES, "device": device, "from": 1, "to": 99,
             "copies": 2 if "2部" in name else 1, "output": output, "devmode": None, "cancel_at": None, "folder": str(folder),
             "printer": printer}
+
+
+def normal_emf(data):
+    """文字の記録（EMR_EXTTEXTOUTW）で、奇数文字のあとの詰め物 2 バイトを 0 にする（GDI が初期化しない、意味の無いバイト）。"""
+    d, at = bytearray(data), 0
+    while at + 8 <= len(d):
+        kind, size = int.from_bytes(d[at:at + 4], "little"), int.from_bytes(d[at + 4:at + 8], "little")
+        if size < 8:
+            break
+        if kind == 84:
+            n, text, dx = (int.from_bytes(d[at + o:at + o + 4], "little") for o in (44, 48, 72))
+            stop = text + 2 * n
+            if 0 < dx - stop < 4:
+                d[at + stop:at + dx] = bytes(dx - stop)
+        at += size
+    return bytes(d)
 
 
 def call_api():
@@ -176,7 +192,7 @@ def main():
             mine = python_print(case)
             theirs = rust_print(exe, {**case, "emf": str(work / f"{n}-rust.emf")}, work)
             same(f"EMF の呼び出し：{name}（{len(mine['calls'])} 回・{mine['outcome'][1:3]}）", mine, theirs)
-            a, b = (work / f"{n}-python.emf").read_bytes(), (work / f"{n}-rust.emf").read_bytes()
+            a, b = normal_emf((work / f"{n}-python.emf").read_bytes()), normal_emf((work / f"{n}-rust.emf").read_bytes())
             print(f"{'同じ' if a == b else '違う'}　EMF の紙面：{name}（" + (f"{len(a):,} バイト）" if a == b else where(a, b) + "）"), flush=True)
             if a != b or len(a) < 1000:
                 bad.append(f"EMF {name}")

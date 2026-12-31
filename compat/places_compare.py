@@ -304,11 +304,21 @@ def golden():
     print(f"見本 {len(items)} 件・{out.stat().st_size:,} バイト")
 
 
+def windows(v):
+    if isinstance(v, dict):
+        return {k: windows(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [windows(x) for x in v]
+    return v.replace("/", "\\") if isinstance(v, str) and v.startswith("/") else v
+
+
 def compare(seed, scale):
     subprocess.run(["cargo", "build", "-q", "-p", "pc-places", "--example", "places_answer"], cwd=ROOT, check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     exe = target / "debug" / "examples" / ("places_answer" + (".exe" if os.name == "nt" else ""))
     picked = cases(random.Random(seed), scale)
+    if os.name == "nt":  # Windows の道の書き方にそろえる
+        picked = [windows(c) for c in picked]
     with tempfile.TemporaryDirectory() as tmp:
         prepare(picked, Path(tmp))
         lines = Path(tmp) / "cases.jsonl"

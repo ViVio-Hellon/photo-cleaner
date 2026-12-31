@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: build the answer tools
@@ -63,6 +64,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
       - name: tests
         run: cargo test --workspace
       - name: build
@@ -95,6 +97,11 @@ jobs:
         shell: powershell
         run: |
           npm install --no-save --no-package-lock --prefix tests/screen playwright-core@1.56.1
+          foreach ($h in 'HKCU:', 'HKLM:') {
+            $k = "$h\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+            New-Item -Path $k -Force | Out-Null
+            New-ItemProperty -Path $k -Name 'PhotoCleaner.exe' -Value '--remote-debugging-port=9333' -Force | Out-Null
+          }
           node tests/screen/screen.js dist screens
       - name: entry files start the exe
         shell: powershell
