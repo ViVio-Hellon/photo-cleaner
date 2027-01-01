@@ -78,7 +78,6 @@ jobs:
         with:
           name: PhotoCleaner-windows
           path: |
-            target/release/PhotoCleaner.exe
-            *.bat
-            Start.vbs
-            config/settings.json
+            dist/PhotoCleaner.exe
+            dist/*.bat
+            dist/Start.vbs

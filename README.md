@@ -67,7 +67,12 @@
   - 同じ PC・同じ利用者で動くのは 1 つです。もう一度起動すると、先の窓が手前に出ます（落とした写真は、先のメニューが預かります）
 - `stop.bat` で、外から安全に止められます
 
-### 前の版（Python）からの入れ替え
+### 入れ方と、前の版（Python）からの入れ替え
+
+Windows の Actions の成果物 `PhotoCleaner-windows` に、必要な 6 つのファイルだけが並んでいます。
+
+- **新しく入れるとき**：6 つを同じフォルダに置いて `start.bat` を開きます。設定ファイルは要りません（無ければ初期設定で動き、設定画面で保存したときに `config/settings.json` を作ります）
+- **入れ替えるとき**：下のとおりです
 
 前の版のフォルダに `PhotoCleaner.exe` と `start.bat`・`stop.bat`・`Start.vbs`・`launcher_check.bat`・`launcher_stop.bat` を置くだけです。`config/settings.json` と `logs` はそのままにします（設定もエラーの記録も続きます）。前の版はブランチ `before-rust` にあります。
 

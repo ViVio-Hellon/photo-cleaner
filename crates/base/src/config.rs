@@ -182,6 +182,16 @@ pub fn save_to(path: &std::path::Path, updates: &Map<String, Value>, remove: &[&
 mod tests {
     use super::*;
 
+    /// 配る ZIP に設定ファイルは入れない。無いときの動きが、リポジトリの初期設定と同じことを確かめる
+    #[test]
+    fn no_file_is_same_as_initial_file() {
+        let mut w = vec![];
+        let initial = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/settings.json");
+        assert!(initial.exists());
+        assert_eq!(load_from(&initial, &mut w), load_from(std::path::Path::new("no-such-dir/settings.json"), &mut w));
+        assert!(w.is_empty());
+    }
+
     #[test]
     fn log_dir_and_legacy_key() {
         let dir = std::env::temp_dir().join(format!("pc-config-{}", std::process::id()));
