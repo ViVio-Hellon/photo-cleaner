@@ -203,12 +203,14 @@ fn wait_ready(limit: Duration) -> Seen {
     }
 }
 
-/// もう動いている：渡された写真を預けて窓を前に出してもらい、動いている方の ready（reused）を出す
-pub fn reuse(paths: &[PathBuf]) -> i32 {
+/// もう動いている：渡された写真を預けて窓を前に出してもらい、動いている方の ready（reused）を出す。
+/// 終わるところだった（いま消えた）ときは None。呼んだ側が自分で起動する
+pub fn reuse(paths: &[PathBuf]) -> Option<i32> {
     let s = wait_ready(Duration::from_secs(30));
+    if s.state == "stopped" { return None; }
     let Some(pid) = s.pid.filter(|_| s.state != "starting") else {
         emit_error(MODE, "internal", "もう動いている方の準備が終わりません。");
-        return 1;
+        return Some(1);
     };
     #[cfg(windows)]
     unsafe { // 動いている方の窓が、手前に出られるようにする
@@ -218,7 +220,7 @@ pub fn reuse(paths: &[PathBuf]) -> i32 {
     }
     write_json(&dir().join(format!("open_{}.json", new_id())), &json!({"paths": paths.iter().map(|p| pc_base::py::disp(p)).collect::<Vec<_>>()}));
     emit("ready", pid, json!({"reused": true}));
-    0
+    Some(0)
 }
 
 /// --status。（標準出力の 1 行, 終了コード）

@@ -186,7 +186,11 @@ fn attach_console() {
 
 // ---------------------------------------------------------------------- 起動
 fn run(paths: Vec<PathBuf>) -> i32 {
-    let Some(_held) = instance::acquire() else { return control::reuse(&paths) };
+    let _held = loop {
+        if let Some(h) = instance::acquire() { break h; }
+        if let Some(code) = control::reuse(&paths) { return code; }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     control::begin();
     let (settings, dir, previous) = match std::panic::catch_unwind(pc_ui::prepare) {
         Ok(x) => x,

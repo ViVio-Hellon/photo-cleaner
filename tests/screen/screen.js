@@ -177,7 +177,10 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     ok(now.some(f => /photocleaner_.*\.log$/.test(f) && !old.includes(f)), "新しいログも、前の版と同じ場所に書く", now.join());
 
     // ---- 窓の × で終わる（終了のボタン）
-    await sleep(1500); home = await start(); ok(!await home.isVisible("dialog[open]"), "ふつうに終わったあとは、異常終了の知らせを出さない"); await home.click('text="終了"').catch(() => {}); ok(await ended(15000) === 0, "「終了」で終わる");
+    await sleep(1500); home = await start(); ok(!await home.isVisible("dialog[open]"), "ふつうに終わったあとは、異常終了の知らせを出さない"); await home.click('text="終了"').catch(() => {}); const first = child, next = spawn(EXE, [], { stdio: "ignore" }); // 終わりきる前に、もう一度起動する
+    ok(await ended(15000) === 0, "「終了」で終わる");
+    let up = false; for (const end = Date.now() + 30000; !up && Date.now() < end; await sleep(300)) up = cli("--status")[0] === 0;
+    ok(up && next.exitCode === null && first !== next, "終わりかけにもう一度起動しても、ちゃんと開く", `${next.exitCode} ${cli("--status")}`); ok(cli("--stop")[0] === 0 && cli("--status")[0] === 1, "--stop のすぐあとの --status は 1");
   } catch (e) { failures.push(String(e)); console.log("[不合格] 途中で止まりました\n" + (e.stack || e)); for (const [k, p] of Object.entries(await pages().catch(() => ({})))) { await shot(p, "止まったとき_" + k); console.log(k + ": " + (await p.evaluate(() => document.body.innerText.slice(0, 800)).catch(() => ""))); } }
   finally { if (child && child.exitCode === null) child.kill(); }
   console.log(`\n合格 ${passed} / 不合格 ${failures.length}`); if (pageErrors.length) console.log(pageErrors.join("\n"));

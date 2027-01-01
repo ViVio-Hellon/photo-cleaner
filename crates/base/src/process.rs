@@ -8,16 +8,17 @@ pub fn started_raw(pid: u32) -> Option<u64> {
     extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         fn GetProcessTimes(h: *mut c_void, c: *mut u64, e: *mut u64, k: *mut u64, u: *mut u64) -> i32;
-        fn GetExitCodeProcess(h: *mut c_void, code: *mut u32) -> i32;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
         fn CloseHandle(h: *mut c_void) -> i32;
     }
     if pid == 0 { return None; }
     unsafe {
-        let h = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        let h = OpenProcess(0x0010_1000, 0, pid); // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         if h.is_null() { return None; }
-        let (mut c, mut e, mut k, mut u, mut code) = (0u64, 0u64, 0u64, 0u64, 0u32);
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
         let ok = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) != 0;
-        let alive = GetExitCodeProcess(h, &mut code) != 0 && code == 259; // STILL_ACTIVE
+        // 終了コードは、錠やファイルを離すより先に付く。すっかり終わったか（WAIT_TIMEOUT でないか）で見る
+        let alive = WaitForSingleObject(h, 0) == 258;
         CloseHandle(h);
         (ok && alive).then_some(c)
     }
