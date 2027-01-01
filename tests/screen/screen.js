@@ -57,7 +57,21 @@ async function win(label, limit = 20000) {
   throw new Error("窓が開きません: " + label + " / " + Object.keys(await pages()));
 }
 async function gone(label, limit = 10000) { for (const end = Date.now() + limit; Date.now() < end; await sleep(150)) if (!Object.keys(await pages()).some(k => k === label || k.startsWith(label + "-"))) return true; return false; }
-const shot = async (p, name) => { await sleep(300); await p.screenshot({ path: path.join(SHOTS, name + ".png") }).catch(e => console.log("写しを撮れません: " + name + " " + e)); };
+const close = p => p.evaluate(() => { setTimeout(() => pc.close(), 50); }); // 窓が先に消えて、答えを受け取れないことがあるので、待たない
+/** 画面からはみ出した・切れたボタンや文字（スクロールできる枠の中は、上下だけ見ない） */
+const clipped = p => p.evaluate(() => {
+  const bad = [], page = document.documentElement;
+  if (page.scrollWidth > innerWidth + 1 || page.scrollHeight > innerHeight + 1) bad.push(`画面全体 ${page.scrollWidth}x${page.scrollHeight} > ${innerWidth}x${innerHeight}`);
+  for (const e of document.querySelectorAll("button, select, input, label, legend, .title, .value, .sub")) {
+    if (!e.offsetParent || e.closest("dialog:not([open])")) continue;
+    const r = e.getBoundingClientRect(), name = (e.textContent || e.id || e.type || e.tagName).trim().slice(0, 20); let scroll = false;
+    for (let x = e.parentElement; x; x = x.parentElement) if (/auto|scroll/.test(getComputedStyle(x).overflowY)) scroll = true;
+    if (r.width && !scroll && (r.right > innerWidth + 1 || r.left < -1 || r.bottom > innerHeight + 1 || r.top < -1)) bad.push(`はみ出し「${name}」`);
+    if (e.tagName === "BUTTON" && e.scrollWidth > e.clientWidth + 2) bad.push(`切れた「${name}」`);
+  }
+  return bad;
+});
+const shot = async (p, name) => { await sleep(300); if (/^\d/.test(name)) { const bad = await clipped(p); ok(!bad.length, "はみ出し・切れた文字が無い：" + name, bad.join("、")); } await p.screenshot({ path: path.join(SHOTS, name + ".png") }).catch(e => console.log("写しを撮れません: " + name + " " + e)); };
 const status = (p, words, t = 60000) => p.waitForFunction(w => document.querySelector(".status").textContent.includes(w), words, { timeout: t });
 const text = (p, s) => p.textContent(s);
 const drop = (p, paths) => p.evaluate(v => { const w = window.__TAURI__.webviewWindow.getCurrentWebviewWindow(); return window.__TAURI__.event.emitTo(w.label, "pc", { event: "drop", payload: v }); }, paths);
@@ -104,18 +118,19 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     ok(await gone("settings"), "設定を保存すると窓が閉じる");
     const conf = JSON.parse(fs.readFileSync(path.join(DIST, "config", "settings.json"), "utf8"));
     ok(conf.my_note === "利用者が足した項目" && conf.duplicate_folder_name === "重複写真" && conf.log_level === "詳細", "設定を保存しても、前の版の設定と知らない項目を消さない", JSON.stringify(conf));
-    await home.click("text=エラーの記録（なぜなぜ）"); const ev = await win("events"); await ev.locator("select").nth(1).selectOption("all"); await sleep(1500);
+    await home.click("text=エラーの記録（なぜなぜ）"); const ev = await win("events"), old1 = "E1231-1657-Q6K"; await ev.fill("#search", old1); await ev.click('text="探す"'); // 番号で探すと、期間の外（古い日付）でも開く
+    const row = ev.locator("tbody tr", { hasText: old1 }); await row.waitFor({ timeout: 10000 }).catch(() => {});
     ok((await text(ev, "tbody")).includes("TESTPC1"), "前の版が残したエラーの記録が見える", (await text(ev, "tbody")).slice(0, 300));
-    await ev.locator("tbody tr", { hasText: "TESTPC1" }).first().click(); await sleep(500); await shot(ev, "03_エラーの記録");
+    await row.first().click(); await sleep(500); await shot(ev, "03_エラーの記録");
     ok(await ev.evaluate(() => [...document.querySelectorAll("input,textarea")].some(e => e.value === "別のソフトが開いていた") || document.body.innerText.includes("別のソフトが開いていた")), "前の版で書いた「なぜ」が見える");
-    await ev.evaluate(() => pc.close()); await gone("events");
+    await close(ev); await gone("events");
 
     // ---- 変換（WIC で JPG に）
     await home.click("text=変換・修正"); const v = await win("convert"); await drop(v, [photos]); await v.waitForFunction(() => document.querySelector("#summary").textContent.includes("変換する画像"));
     await v.click("input[type=radio][value=jpg]").catch(() => v.click("text=JPG")); await v.click("text=サイズを変更する"); await v.fill("#width", "300"); await sleep(600);
     ok(/300/.test(await text(v, "#size")), "出来上がりの大きさが出る", await text(v, "#size")); await v.click("#start"); await answer(v); await status(v, "枚を保存"); await shot(v, "04_変換");
     const jpgs = files(photos).filter(f => /\.jpe?g$/i.test(f)); ok(jpgs.length === 2 && jpgs.every(f => fs.readFileSync(f).readUInt16BE(0) === 0xffd8), "PNG 2 枚が JPG になる（WIC）", jpgs.join());
-    await v.evaluate(() => pc.close()); await gone("convert");
+    await close(v); await gone("convert");
 
     // ---- 重複削除・GPS 削除
     const set = path.join(WORK, "重複の試験"); fs.mkdirSync(set); fs.writeFileSync(path.join(set, "A.jpg"), withGps(fs.readFileSync(jpgs[0]))); fs.copyFileSync(path.join(set, "A.jpg"), path.join(set, "A のコピー.jpg")); fs.copyFileSync(jpgs[1], path.join(set, "B.jpg"));
@@ -127,7 +142,7 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     ok(left.filter(f => f.includes("重複写真")).length === 1, "重複 1 枚が「重複写真」（設定の名前）へ移る", left.join());
     ok(outs.length === 2 && outs.every(f => !fs.readFileSync(f).includes(Buffer.from([0x25, 0x88, 4, 0]))), "GPS を消したコピーが 2 枚できる", outs.join());
     ok(left.some(f => path.dirname(f) === set && sha(f) === a), "元の写真は変わらない");
-    await r.evaluate(() => pc.close()); await gone("result"); await c.evaluate(() => pc.close()); await gone("clean");
+    await close(r); await gone("result"); await close(c); await gone("clean");
 
     // ---- 印刷（紙面と見本。印刷そのものは compat と実機で確かめる）
     await home.click('text="印刷"'); const p = await win("print"); await drop(p, [photos]); await p.waitForFunction(() => document.querySelector("#stage img"), null, { timeout: 60000 }); await p.fill("#title", "見本のタイトル"); await p.click("input[value=clear]"); await sleep(1500); await shot(p, "08_印刷");
@@ -135,7 +150,7 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     await p.click("text=見本を見る"); const sm = await win("sample"); await sm.waitForFunction(() => document.querySelectorAll("img").length === 2, null, { timeout: 60000 }); await shot(sm, "09_見本");
     await sm.click("input[value=smooth]"); await sleep(2000); ok(await p.evaluate(() => document.querySelector("input[value=smooth]").checked), "見本で選んだ加工が、印刷の画面にも入る");
     await p.click("text=写真を探す（"); const f = await win("finder"); await sleep(2500); await shot(f, "10_写真を探す"); ok(/C:/.test(await f.evaluate(() => document.body.innerText)), "ドライブの一覧に C: が出る");
-    await p.evaluate(() => pc.close()); ok(await gone("print") && await gone("finder") && await gone("sample"), "印刷の窓を閉じると、そこから開いた窓も閉じる");
+    await close(p); ok(await gone("print") && await gone("finder") && await gone("sample"), "印刷の窓を閉じると、そこから開いた窓も閉じる");
 
     // ---- 音声（M4A・MP3、波形、再生）
     await home.click("text=音声の加工 >> nth=0"); const au = await win("audio"); await drop(au, [sounds]); await au.waitForFunction(() => /2件・合計/.test(document.querySelector("#summary").textContent));
@@ -150,7 +165,7 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     ok(/切り取り/.test(await text(w, "#info")) && await au.inputValue("#cut-start") !== "", "選んだ範囲が、加工の切り取りに入る", await text(w, "#info"));
     await w.mouse.click(box.x + 100, box.y + 20); await sleep(300); await w.click("text=▶ 編集後をここから"); await sleep(1500); const play = await text(w, "#play-text"); await shot(w, "12_波形");
     ok(/再生しています|再生が終わりました|音を鳴らせませんでした/.test(play), "波形の位置から再生する（音の出ない PC では、その知らせ）", play); console.log("  再生の知らせ: " + play);
-    await au.evaluate(() => pc.close()); ok(await gone("audio") && await gone("wave"), "音声の窓を閉じると、波形の窓も閉じる");
+    await close(au); ok(await gone("audio") && await gone("wave"), "音声の窓を閉じると、波形の窓も閉じる");
 
     // ---- 元のファイル・終わり方
     ok(originals.every((x, i) => sha(x) === before[i]), "元の写真・音声は、1 バイトも変わらない");

@@ -76,7 +76,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/PhotoCleaner.exe, *.bat, Start.vbs dist/
-          Copy-Item -Recurse config dist/
           Get-ChildItem dist -Recurse | Format-Table FullName, Length
       - name: take Python away
         shell: powershell
