@@ -96,7 +96,7 @@ DB と共有 DB は使っていない。localStorage も使っていない（ポ
 
 ## 8. 比べた結果
 
-固めた見本は `crates/*/tests/golden/`。答え合わせの道具（Python と Rust を並べて動かすもの）は、Python と一緒に取り除いた（最後の版は、この台帳を足したころの `compat/`）。
+固めた見本は `crates/*/tests/golden/`。答え合わせの道具（Python と Rust を並べて動かすもの）は、Python と一緒に取り除いた（最後の版はコミット 7b4d144 の `compat/`。プログラムの注釈にある `compat/…`・`….py` も、その版のもの）。
 
 | 比べたもの | 件数 | 違い |
 |---|---|---|

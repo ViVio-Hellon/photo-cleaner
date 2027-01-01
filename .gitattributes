@@ -1,6 +1,5 @@
 # バッチファイルは Windows の改行（CRLF）で保存する（LF だと誤動作することがある）
 *.bat text eol=crlf
-*.py text eol=lf
 *.json text eol=lf
 *.md text eol=lf
 *.rs text eol=lf

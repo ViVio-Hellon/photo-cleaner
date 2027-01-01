@@ -144,7 +144,7 @@ const ended = limit => new Promise(r => { if (child.exitCode !== null) return r(
     ok(left.some(f => path.dirname(f) === set && sha(f) === a), "元の写真は変わらない");
     await close(r); await gone("result"); await close(c); await gone("clean");
 
-    // ---- 印刷（紙面と見本。印刷そのものは compat と実機で確かめる）
+    // ---- 印刷（紙面と見本。紙への印刷は実機で確かめる）
     await home.click('text="印刷"'); const p = await win("print"); await drop(p, [photos]); await p.waitForFunction(() => document.querySelector("#stage img"), null, { timeout: 60000 }); await p.fill("#title", "見本のタイトル"); await p.click("input[value=clear]"); await sleep(1500); await shot(p, "08_印刷");
     ok((await p.evaluate(() => document.body.innerText)).length > 200 && await p.locator("#printer option, select option", { hasText: "PDF" }).count() >= 0, "印刷の画面が出る");
     await p.click("text=見本を見る"); const sm = await win("sample"); await sm.waitForFunction(() => document.querySelectorAll("img").length === 2, null, { timeout: 60000 }); await shot(sm, "09_見本");

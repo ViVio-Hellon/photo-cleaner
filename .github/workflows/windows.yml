@@ -1,7 +1,5 @@
 # Photo Cleaner (Rust) on Windows.
-#   compare: the old Python version and the Rust version must give the same answers (WIC / Media Foundation / GDI).
-#            Removed together with the Python code.
-#   exe:     unit tests, build, contract v1 check, screen operation, takeover of old data -- without Python.
+# unit tests, build, contract v1 check, screen operation, takeover of old data -- without Python.
 # "run:" blocks are ASCII only (temporary scripts have no BOM).
 name: windows
 
@@ -13,52 +11,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: never
-  PYTHONUTF8: "1"
   PHOTO_CLEANER_QUIET: "1"
 
 jobs:
-  compare:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { cache-on-failure: true }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: build the answer tools
-        run: cargo build -p pc-photo -p pc-imaging -p pc-audio -p pc-print -p pc-places --examples
-      - name: the answer tool for sound gets the same manifest as the EXE
-        run: cargo rustc -p pc-audio --example audio_compare -- -C link-arg=/MANIFEST:EMBED "-Clink-arg=/MANIFESTINPUT:$env:GITHUB_WORKSPACE\crates\app\app.manifest"
-      - name: images by WIC
-        if: always()
-        run: python compat/wic_compare.py
-      - name: images (own code)
-        if: always()
-        run: python compat/imaging_compare.py 0.3
-      - name: photos
-        if: always()
-        run: python compat/photo_compare.py 5000
-      - name: photo processing
-        if: always()
-        run: python compat/photo_process_compare.py 200
-      - name: sound by Media Foundation
-        if: always()
-        run: python compat/mf_compare.py target/debug/examples/audio_compare.exe
-      - name: drives and folders
-        if: always()
-        run: python compat/places_compare.py 1 0.2
-      - name: print layout
-        if: always()
-        run: python compat/print_compare_core.py 1 0.2
-      - name: printed pages (EMF and PDF)
-        if: always()
-        run: python compat/print_compare.py --keep pages
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pages, path: pages, if-no-files-found: ignore }
-
   exe:
     runs-on: windows-latest
     timeout-minutes: 60

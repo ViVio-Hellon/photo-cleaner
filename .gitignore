@@ -1,12 +1,5 @@
-__pycache__/
-*.pyc
 logs/
 *.partial
-build/
-dist/
-*.spec
-.venv/
-venv/
 
 /target/
 !/tests/screen/previous/logs/
