@@ -123,6 +123,7 @@ pub fn ready() {
 
 fn write_state(busy: bool) {
     let Some(mut l) = live() else { return };
+    if l.stopping { return; }
     let state = if !l.ready { "starting" } else if busy || l.test_busy { "busy" } else { "ready" };
     let v = json!({"app_id": APP_ID, "pid": std::process::id(), "started": l.started, "mode": MODE, "state": state, "nonce": l.nonce, "version": APP_VERSION});
     if v.to_string() != l.written {
@@ -134,6 +135,12 @@ fn write_state(busy: bool) {
 /// 終わるときに状態を片付ける（この EXE が書いたものだけ）
 pub fn finish() {
     if read_json(&state_file()).is_some_and(|v| v["pid"].as_u64() == Some(std::process::id() as u64)) { let _ = std::fs::remove_file(state_file()); }
+}
+
+/// 終わると決めたとき：もう頼みを受け取らない（次に起動したものは、これが消えるのを待って自分で開く）
+pub fn closing() {
+    if let Some(mut l) = live() { l.stopping = true; }
+    finish();
 }
 
 /// 見回り（0.3 秒ごと）
@@ -164,8 +171,7 @@ pub fn watch(h: Hooks) {
         }
         plog!(log::Level::Info, "control", "停止の頼みを受けて終わります（強制: {}）", force);
         reply(0, "終了します。");
-        if let Some(mut l) = live() { l.stopping = true; }
-        finish();
+        closing();
         (h.quit)(force && why.is_some());
     });
 }
@@ -218,7 +224,14 @@ pub fn reuse(paths: &[PathBuf]) -> Option<i32> {
         extern "system" { fn AllowSetForegroundWindow(pid: u32) -> i32; }
         AllowSetForegroundWindow(pid);
     }
-    write_json(&dir().join(format!("open_{}.json", new_id())), &json!({"paths": paths.iter().map(|p| pc_base::py::disp(p)).collect::<Vec<_>>()}));
+    let file = dir().join(format!("open_{}.json", new_id()));
+    write_json(&file, &json!({"paths": paths.iter().map(|p| pc_base::py::disp(p)).collect::<Vec<_>>()}));
+    // 受け取った（ファイルが消えた）のを確かめる。受け取らずに終わったら、自分で起動する
+    let end = Instant::now() + Duration::from_secs(5);
+    while file.exists() && Instant::now() < end {
+        if started(pid) != s.started { let _ = std::fs::remove_file(&file); return None; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     emit("ready", pid, json!({"reused": true}));
     Some(0)
 }

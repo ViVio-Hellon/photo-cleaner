@@ -85,7 +85,7 @@ impl Host for Gui {
     fn hwnd(&self, label: &str) -> isize { self.win(label).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0) }
     #[cfg(not(windows))]
     fn hwnd(&self, _: &str) -> isize { 0 }
-    fn quit(&self) { self.0.exit(0); }
+    fn quit(&self) { control::closing(); self.0.exit(0); }
 }
 
 /// 設定・処理結果のように、開いているあいだ親の窓を触れなくしていたものを戻す（閉じる前に。後だと別のアプリが手前に出る）
@@ -242,7 +242,7 @@ fn run(paths: Vec<PathBuf>) -> i32 {
                     app.state::<Arc<App>>().emit(window.label(), "drop", pc_ui::paths_json(paths)),
                 WindowEvent::Destroyed => {
                     let (ui, label) = (app.state::<Arc<App>>().inner().clone(), window.label().to_string());
-                    if label == "home" && !ui.quitting.load(Ordering::SeqCst) { app.exit(0); }
+                    if label == "home" && !ui.quitting.load(Ordering::SeqCst) { control::closing(); app.exit(0); }
                     std::thread::spawn(move || ui.closed(&label));
                 }
                 _ => {}
